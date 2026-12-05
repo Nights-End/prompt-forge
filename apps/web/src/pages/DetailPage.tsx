@@ -109,7 +109,7 @@ function AssetThumb({
         <div className={styles.cardTools}>
           <button
             type="button"
-            className={styles.toolBtn}
+            className={`${styles.toolBtn} ${styles.toolBtnPrimary}`}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();

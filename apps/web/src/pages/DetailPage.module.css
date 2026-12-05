@@ -542,9 +542,9 @@
   right: 0;
   bottom: 0;
   display: flex;
-  gap: 6px;
-  padding: 24px 8px 8px;
-  background: linear-gradient(180deg, transparent 0%, rgb(13 10 20 / 88%) 46%);
+  gap: 5px;
+  padding: 12px 6px 6px;
+  background: linear-gradient(180deg, transparent 0%, rgb(13 10 20 / 80%) 55%);
   opacity: 0;
   transform: translateY(6px);
   transition: opacity 0.18s ease, transform 0.18s ease;
@@ -568,16 +568,26 @@
 }
 
 .toolBtn {
-  flex: 1;
-  font-size: 12px;
-  padding: 7px 6px;
-  border-radius: 7px;
-  background: rgb(30 23 49 / 72%);
-  border: 1px solid rgb(58 47 94 / 60%);
-  color: var(--text);
+  flex: 0 0 auto;
+  font-size: 11px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgb(58 47 94 / 85%);
+  border: 1px solid rgb(167 139 250 / 35%);
+  color: #fff;
   backdrop-filter: blur(6px);
   text-align: center;
   white-space: nowrap;
+  line-height: 1.2;
+}
+
+.toolBtnPrimary {
+  background: color-mix(in srgb, var(--accent) 55%, rgb(13 10 20 / 60%));
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.toolBtnPrimary:hover:not(:disabled) {
+  background: var(--accent);
 }
 
 .toolBtn:hover:not(:disabled) {
@@ -587,7 +597,11 @@
 
 .toolBtnIcon {
   flex: 0 0 auto;
-  padding: 7px 10px;
+  padding: 5px 8px;
+}
+
+.toolBtnDanger {
+  margin-left: auto;
 }
 
 .toolBtnDanger:hover:not(:disabled) {
