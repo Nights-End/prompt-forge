@@ -135,6 +135,7 @@ const MIGRATIONS: string[] = [
     CREATE INDEX IF NOT EXISTS idx_gen_jobs_status ON gen_jobs(status);
   `,
   // v11: quality column for i2v jobs ('fast' = GGUF ~13min, 'hq' = fp8 ~35min).
+  // 2026-12-05: hq 档连根砍,代码不再读写此列(历史行保留),新行走 DEFAULT 'fast'。
   // Must survive restarts: the poll loop resubmits from this column.
   `ALTER TABLE gen_jobs ADD COLUMN quality TEXT NOT NULL DEFAULT 'fast';`,
 ];

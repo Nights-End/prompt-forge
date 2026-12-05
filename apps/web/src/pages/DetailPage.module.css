@@ -362,19 +362,6 @@
   box-sizing: border-box;
 }
 
-.assetParamsToggle {
-  background: none;
-  border: none;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-  padding: 0;
-}
-
-.assetParamsToggle:hover {
-  color: var(--text);
-}
-
 .assetParamsBody {
   margin-top: 6px;
   display: flex;
@@ -548,38 +535,99 @@
   border-radius: 6px;
 }
 
-/* ---- i2v(动起来) ---- */
-.i2vRow {
+/* ---- i2v(动起来):hover 工具条 + 任务角标 ---- */
+.cardTools {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  gap: 6px;
+  padding: 24px 8px 8px;
+  background: linear-gradient(180deg, transparent 0%, rgb(13 10 20 / 88%) 46%);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  pointer-events: none;
+}
+
+.assetCard:hover .cardTools,
+.assetCard:focus-within .cardTools {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+/* 触屏没有 hover:工具条常显 */
+@media (hover: none) {
+  .cardTools {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
+.toolBtn {
+  flex: 1;
+  font-size: 12px;
+  padding: 7px 6px;
+  border-radius: 7px;
+  background: rgb(30 23 49 / 72%);
+  border: 1px solid rgb(58 47 94 / 60%);
+  color: var(--text);
+  backdrop-filter: blur(6px);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.toolBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 40%, rgb(30 23 49 / 90%));
+  border-color: var(--accent);
+}
+
+.toolBtnIcon {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+}
+
+.toolBtnDanger:hover:not(:disabled) {
+  background: rgb(220 38 38 / 35%);
+  border-color: var(--danger);
+}
+
+.jobchip {
+  position: absolute;
+  top: 8px;
+  right: 8px;
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
-  min-height: 26px;
-}
-
-.i2vBtn {
-  flex-shrink: 0;
-  font-size: 12px;
+  font-size: 11px;
   padding: 4px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  background: var(--accent, #4a7dbd);
-  color: #fff;
-  border: none;
+  border-radius: 999px;
+  background: rgb(13 10 20 / 78%);
+  border: 1px solid rgb(58 47 94 / 80%);
+  backdrop-filter: blur(6px);
 }
 
-.i2vBtn:disabled {
-  opacity: 0.6;
-  cursor: wait;
+.jobSpin {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid rgb(167 139 250 / 25%);
+  border-top-color: var(--accent-2);
+  animation: jobSpinRot 0.8s linear infinite;
 }
 
-.i2vBtnHq {
-  background: #8a5fbf;
+@keyframes jobSpinRot {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-.i2vProgress {
-  font-size: 12px;
-  opacity: 0.8;
+.assetCardRunning {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .i2vError {

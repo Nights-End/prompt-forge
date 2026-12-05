@@ -60,7 +60,7 @@ function AssetThumb({
   onDelete: () => void;
   i2vJob?: GenJobView;
   i2vBusy?: boolean;
-  onStartI2v: (assetId: string, quality: 'fast' | 'hq') => void;
+  onStartI2v: (assetId: string) => void;
 }) {
   const url = api.assetFileUrl(asset.id);
   const genParams = getAssetGenParams(asset);
@@ -68,9 +68,15 @@ function AssetThumb({
   const [copied, setCopied] = useState(false);
   const jobActive =
     i2vJob?.status === 'pending' || i2vJob?.status === 'running';
+  const cardCls = [
+    dragging ? styles.assetCardDragging : styles.assetCard,
+    jobActive ? styles.assetCardRunning : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
     <div
-      className={dragging ? styles.assetCardDragging : styles.assetCard}
+      className={cardCls}
       draggable
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -90,42 +96,58 @@ function AssetThumb({
           {asset.fileName}
         </a>
       )}
-      {asset.kind === 'image' && (
-        <div className={styles.i2vRow}>
-          {jobActive ? (
-            <span className={styles.i2vProgress} title={i2vJob?.error ?? undefined}>
-              {i2vJob?.status === 'pending' ? '视频排队中…' : i2vJob?.quality === 'hq' ? '画质档生成中… 约35分钟' : '视频生成中… 约13分钟'}
-              {i2vJob?.queue ? ` (ComfyUI 队列: ${i2vJob.queue.running}跑/${i2vJob.queue.pending}等)` : ''}
-            </span>
-          ) : (
-            <>
-              <button
-                type="button"
-                className={styles.i2vBtn}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onStartI2v(asset.id, 'fast');
-                }}
-                disabled={i2vBusy}
-                title="Wan2.2 GGUF 快档:约13分钟,画质一般"
-              >
-                {i2vBusy ? '提交中…' : '▶ 动起来'}
-              </button>
-              <button
-                type="button"
-                className={`${styles.i2vBtn} ${styles.i2vBtnHq}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onStartI2v(asset.id, 'hq');
-                }}
-                disabled={i2vBusy}
-                title="fp8 画质档:约35分钟,清晰度约为快档3倍"
-              >
-                {i2vBusy ? '…' : '✦ 画质'}
-              </button>
-            </>
+      {asset.kind === 'image' && jobActive && (
+        <div className={styles.jobchip} title={i2vJob?.error ?? undefined}>
+          <span className={styles.jobSpin} />
+          <span>
+            {i2vJob?.status === 'pending' ? '视频排队中…' : '视频生成中… 约13分钟'}
+            {i2vJob?.queue ? ` (${i2vJob.queue.running}跑/${i2vJob.queue.pending}等)` : ''}
+          </span>
+        </div>
+      )}
+      {asset.kind === 'image' && !jobActive && (
+        <div className={styles.cardTools}>
+          <button
+            type="button"
+            className={styles.toolBtn}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onStartI2v(asset.id);
+            }}
+            disabled={i2vBusy}
+            title="Wan2.2 GGUF 图生视频:约13分钟"
+          >
+            {i2vBusy ? '提交中…' : '▶ 动起来'}
+          </button>
+          {Object.keys(genParams).length > 0 && (
+            <button
+              type="button"
+              className={`${styles.toolBtn} ${styles.toolBtnIcon}`}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setParamsOpen((o) => !o);
+              }}
+              title={paramsOpen ? '收起生成参数' : '展开生成参数'}
+            >
+              ⓘ
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              className={`${styles.toolBtn} ${styles.toolBtnIcon} ${styles.toolBtnDanger}`}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onDelete();
+              }}
+              aria-label="删除图片"
+              title="删除图片"
+            >
+              ✕
+            </button>
           )}
         </div>
       )}
@@ -134,25 +156,8 @@ function AssetThumb({
           视频失败:{i2vJob.error ?? '未知错误'}
         </div>
       )}
-      {onDelete && (
-        <button
-          className={styles.assetDelete}
-          onClick={onDelete}
-          aria-label="删除附件"
-        >
-          ✕
-        </button>
-      )}
-      {Object.keys(genParams).length > 0 && (
+      {Object.keys(genParams).length > 0 && paramsOpen && (
         <div className={styles.assetParams}>
-          <button
-            type="button"
-            className={styles.assetParamsToggle}
-            onClick={() => setParamsOpen((o) => !o)}
-          >
-            {paramsOpen ? '收起生成参数' : `生成参数 (${Object.keys(genParams).length})`}
-          </button>
-          {paramsOpen && (
             <div className={styles.assetParamsBody}>
               <div className={styles.assetParamsList}>
                 {Object.entries(genParams)
@@ -179,7 +184,6 @@ function AssetThumb({
                 {copied ? '已复制 ✓' : '复制全部'}
               </button>
             </div>
-          )}
         </div>
       )}
     </div>
@@ -270,11 +274,11 @@ export default function DetailPage() {
     return () => clearInterval(timer);
   }, [activeJobIds.join(','), refreshAssets]);
 
-  async function handleStartI2v(assetId: string, quality: 'fast' | 'hq' = 'fast') {
+  async function handleStartI2v(assetId: string) {
     if (i2vBusy.has(assetId)) return;
     setI2vBusy((prev) => new Set(prev).add(assetId));
     try {
-      const job = await api.startI2v(assetId, false, quality);
+      const job = await api.startI2v(assetId, false);
       setI2vJobs((prev) => ({ ...prev, [assetId]: job }));
     } catch (e) {
       alert(e instanceof Error ? e.message : '提交失败');

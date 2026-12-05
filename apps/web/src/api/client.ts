@@ -134,10 +134,9 @@ export const api = {
       activeJobs: number;
       queue?: { running: number; pending: number };
     }>('/gen/status'),
-  startI2v: (assetId: string, force = false, quality: 'fast' | 'hq' = 'fast') => {
+  startI2v: (assetId: string, force = false) => {
     const params = new URLSearchParams();
     if (force) params.set('force', '1');
-    if (quality === 'hq') params.set('quality', 'hq');
     const qs = params.toString();
     return request<GenJobView & { reused?: boolean }>(
       `/gen/assets/${assetId}/i2v${qs ? `?${qs}` : ''}`,
