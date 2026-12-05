@@ -33,6 +33,13 @@ export interface T2iParams {
   height?: number;
 }
 
+/** 'er_sde/beta' 这类拼接字段(部分入库口径)拆成 sampler + scheduler。 */
+export function splitSampler(v?: string): { sampler?: string; scheduler?: string } {
+  if (!v) return {};
+  const m = v.match(/^([^/]+)\/(.+)$/);
+  return m ? { sampler: m[1], scheduler: m[2] } : { sampler: v };
+}
+
 const TEMPLATE: ComfyPromptGraph = {
   '1': { class_type: 'UNETLoader', inputs: { unet_name: '{{unet}}', weight_dtype: 'default' } },
   '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'Krea-2\\Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled.safetensors', type: 'krea2', device: 'default' } },
@@ -57,7 +64,10 @@ export function buildT2iGraph(opts: T2iParams, prefix: string): ComfyPromptGraph
   g['8'].inputs.cfg = opts.cfg ?? T2I_DEFAULTS.cfg;
   g['8'].inputs.sampler_name = opts.samplerName ?? T2I_DEFAULTS.sampler;
   g['8'].inputs.scheduler = opts.scheduler ?? T2I_DEFAULTS.scheduler;
-  g['6'].inputs.text = `${T2I_PREFIX}${opts.content.trim()}${T2I_QUALITY_TAIL}`;
+  // 条目正文可能已带 nsfw 前缀(部分入库口径),别叠成双前缀。
+  const body = opts.content.trim();
+  const text = body.toLowerCase().startsWith('nsfw') ? body : `${T2I_PREFIX}${body}`;
+  g['6'].inputs.text = `${text}${T2I_QUALITY_TAIL}`;
   g['11'].inputs.filename_prefix = prefix;
   return g;
 }

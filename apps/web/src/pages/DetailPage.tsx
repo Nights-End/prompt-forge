@@ -223,12 +223,15 @@ function regenDefaults(p: Prompt) {
   };
   const res = pick('resolution') || pick('size');
   const m = res.match(/(\d+)\D+(\d+)/);
+  // 部分入库口径把 sampler/scheduler 拼成一个字段('er_sde/beta'),拆开
+  const rawSampler = pick('sampler') || pick('sampler_name');
+  const sm = rawSampler.match(/^([^/]+)\/(.+)$/);
   return {
     model: pick('model') || pick('unetName') || pick('unet_name'),
     steps: pick('steps'),
     cfg: pick('cfg'),
-    sampler: pick('sampler') || pick('sampler_name'),
-    scheduler: pick('scheduler'),
+    sampler: sm ? sm[1] : rawSampler,
+    scheduler: pick('scheduler') || (sm ? sm[2] : ''),
     width: m ? m[1] : '720',
     height: m ? m[2] : '1280',
   };

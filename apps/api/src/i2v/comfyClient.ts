@@ -34,7 +34,14 @@ export class ComfyClient {
         signal: controller.signal,
       });
       if (!res.ok) {
-        throw new Error(`ComfyUI ${path} -> ${res.status}`);
+        // Carry status + body: ComfyUI /prompt 的 400 响应体带 node_errors 详情,
+        // 不带出来的话 4xx 只剩一个不透明的数字,事后无从诊断。
+        const body = await res.text().catch(() => '');
+        const err = new Error(
+          `ComfyUI ${path} -> ${res.status}${body ? `: ${body.slice(0, 400)}` : ''}`,
+        );
+        (err as { status?: number }).status = res.status;
+        throw err;
       }
       return (await res.json()) as T;
     } finally {

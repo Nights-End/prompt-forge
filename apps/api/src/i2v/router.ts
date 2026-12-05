@@ -6,7 +6,7 @@ import type { PromptRepository } from '../db/prompts.js';
 import type { AssetRepository } from '../db/assets.js';
 import type { GenJobRepository, GenJob } from '../db/genJobs.js';
 import { ComfyClient } from './comfyClient.js';
-import { buildT2iGraph, type T2iParams } from '../t2i/template.js';
+import { buildT2iGraph, splitSampler, type T2iParams } from '../t2i/template.js';
 import {
   buildI2vGraph,
   POLL_INTERVAL_MS,
@@ -71,12 +71,15 @@ export function createGenRouter(
       try {
         await advance(job);
       } catch (e) {
-        // Network error while ComfyUI is briefly down must not kill jobs:
-        // only long-missing jobs are failed by the stale check below.
-        console.error('[i2v] tick error:', e instanceof Error ? e.message : e);
+        const msg = e instanceof Error ? e.message : String(e);
+        console.error('[gen] tick error:', msg);
+        // 4xx 是永久性拒绝(校验失败/文件不存在),重试永远同错 → 直接 failed。
+        // 网络异常/5xx 才当 ComfyUI 暂时不可达,保持 pending 等 5s 重试。
+        const status = (e as { status?: number }).status;
+        const permanent = typeof status === 'number' && status >= 400 && status < 500;
         jobRepo.update(job.id, {
-          status: 'pending',
-          error: e instanceof Error ? e.message : 'comfy unreachable',
+          status: permanent ? 'failed' : 'pending',
+          error: msg,
         });
       }
     }
@@ -144,7 +147,12 @@ export function createGenRouter(
         jobRepo.update(job.id, { status: 'failed', error: 'job params missing content' });
         return;
       }
-      const graph = buildT2iGraph(p, `forge-t2i/${job.id.slice(0, 8)}`);
+      // 旧 job 的 params 可能存着 'er_sde/beta' 拼接值,提交前拆开
+      const fixed = splitSampler(p.samplerName);
+      const graph = buildT2iGraph(
+        { ...p, samplerName: fixed.sampler, scheduler: p.scheduler ?? fixed.scheduler },
+        `forge-t2i/${job.id.slice(0, 8)}`,
+      );
       const submitted = await comfy.submit(graph);
       jobRepo.update(job.id, { comfyPromptId: submitted.promptId, status: 'running' });
       return;
@@ -368,7 +376,13 @@ export function createGenRouter(
     if (str(raw.unetName) !== undefined) p.unetName = str(raw.unetName);
     if (num(raw.steps) !== undefined) p.steps = num(raw.steps);
     if (num(raw.cfg) !== undefined) p.cfg = num(raw.cfg);
-    if (str(raw.sampler) !== undefined) p.sampler = str(raw.sampler);
+    const samplerRaw = str(raw.sampler);
+    if (samplerRaw !== undefined) {
+      // 'er_sde/beta' 这类拼接字段:拆开,scheduler 缺省时补上后半
+      const sm = samplerRaw.match(/^([^/]+)\/(.+)$/);
+      p.sampler = sm ? sm[1] : samplerRaw;
+      if (sm && str(raw.scheduler) === undefined) p.scheduler = sm[2];
+    }
     if (str(raw.scheduler) !== undefined) p.scheduler = str(raw.scheduler);
     if (num(raw.width) !== undefined) p.width = num(raw.width);
     if (num(raw.height) !== undefined) p.height = num(raw.height);

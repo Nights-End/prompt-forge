@@ -18,6 +18,7 @@ const comfy = {
   submitted: [] as { prompt_id: string; graph: Record<string, { class_type: string; inputs: Record<string, unknown> }> }[],
   history: new Map<string, unknown>(),
   reachable: true,
+  rejectPrompt: false,
   models: ['Krea2\\Muse By Stable Yogi Krea2 V4.0 Extended CIV fp8-scaled C86.safetensors', 'Krea2\\Other.safetensors'],
 };
 
@@ -43,6 +44,12 @@ function startFakeComfy(): Promise<{ url: string; close: () => void }> {
       let body = '';
       req.on('data', (c) => (body += c));
       req.on('end', () => {
+        if (comfy.rejectPrompt) {
+          res.statusCode = 400;
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ error: { type: 'prompt_validation', message: 'sampler not found' } }));
+          return;
+        }
         const parsed = JSON.parse(body) as {
           prompt: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
         };
@@ -301,3 +308,48 @@ test('同条目 active 任务去重 → 200 复用', async () => {
   expect(second.status).toBe(200);
   expect(second.data.id).toBe(first.data.id);
 });
+
+test('实修坑:sampler 拼接字段(er_sde/beta)拆开 + content 已带 nsfw 前缀不双叠', async () => {
+  const promptId = await seedPrompt('nsfw , Prefixed body test.');
+  const start = await json<JobView>('POST', `/api/gen/prompts/${promptId}/regenerate`, {
+    content: 'nsfw , Prefixed body test.',
+    params: { sampler: 'er_sde/beta', seed: 7 },
+  });
+  expect(start.status).toBe(201);
+  const submittedCount = comfy.submitted.length;
+  const submitted = await waitFor(async () => {
+    const job = await json<JobView>('GET', `/api/gen/jobs/${start.data.id}`);
+    return comfy.submitted.length > submittedCount ? job.data : null;
+  });
+  expect(submitted).not.toBeNull();
+  const graph = comfy.submitted[comfy.submitted.length - 1].graph;
+  expect(graph['8']?.inputs.sampler_name).toBe('er_sde');
+  expect(graph['8']?.inputs.scheduler).toBe('beta');
+  expect(graph['6']?.inputs.text).toBe(
+    'nsfw , Prefixed body test., best quality, amazing quality, very aesthetic, absurdres',
+  );
+  // 完成 fake 任务避免影响后续用例
+  comfy.history.set(comfy.submitted[comfy.submitted.length - 1].prompt_id, {
+    status: { status_str: 'success', completed: true },
+    outputs: { '11': { images: [{ filename: 'fixed.png', subfolder: '' }] } },
+  });
+  await waitFor(async () => {
+    const job = await json<JobView>('GET', `/api/gen/jobs/${start.data.id}`);
+    return job.data.status === 'success' ? job.data : null;
+  });
+}, 20_000);
+
+test('实修坑:提交被 ComfyUI 4xx 拒 → job 直接 failed,不死循环 pending', async () => {
+  const promptId = await seedPrompt('reject test body.');
+  comfy.rejectPrompt = true;
+  const start = await json<JobView>('POST', `/api/gen/prompts/${promptId}/regenerate`, {
+    content: 'reject test body.',
+  });
+  expect(start.status).toBe(201);
+  // 等 >2 个轮询周期(5s/拍):4xx 必须落 failed,而不是每次重试都 400
+  await sleep(11_000);
+  const job = await json<JobView>('GET', `/api/gen/jobs/${start.data.id}`);
+  expect(job.data.status).toBe('failed');
+  expect(job.data.error).toContain('400');
+  comfy.rejectPrompt = false;
+}, 25_000);
