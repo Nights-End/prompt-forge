@@ -146,6 +146,13 @@ export const api = {
   getGenJob: (jobId: string) => request<GenJobView>(`/gen/jobs/${jobId}`),
   cancelGenJob: (jobId: string) =>
     request<GenJobView>(`/gen/jobs/${jobId}`, { method: 'DELETE' }),
+  listGenModels: () =>
+    request<{ comfyReachable: boolean; models: string[] }>('/gen/models'),
+  regenerate: (promptId: string, content: string, params: Record<string, unknown>) =>
+    request<GenJobView>(`/gen/prompts/${promptId}/regenerate`, {
+      method: 'POST',
+      body: JSON.stringify({ content, params }),
+    }),
   exportZip: async (): Promise<Blob> => {
     const res = await fetch(`${BASE}/export`);
     if (!res.ok) throw new Error(`Export failed (${res.status})`);

@@ -213,6 +213,169 @@ function VideoCard({ asset, onDelete }: { asset: Asset; onDelete: () => void }) 
   );
 }
 
+/** 从条目 parameters 容错取重生成预填值(酒馆线平铺 / C站 source 嵌套两口径)。 */
+function regenDefaults(p: Prompt) {
+  const src = (p.parameters ?? {}) as Record<string, unknown>;
+  const nested = (src.source && typeof src.source === 'object' ? src.source : {}) as Record<string, unknown>;
+  const pick = (k: string): string => {
+    const v = src[k] ?? nested[k];
+    return v === undefined || v === null ? '' : String(v);
+  };
+  const res = pick('resolution') || pick('size');
+  const m = res.match(/(\d+)\D+(\d+)/);
+  return {
+    model: pick('model') || pick('unetName') || pick('unet_name'),
+    steps: pick('steps'),
+    cfg: pick('cfg'),
+    sampler: pick('sampler') || pick('sampler_name'),
+    scheduler: pick('scheduler'),
+    width: m ? m[1] : '720',
+    height: m ? m[2] : '1280',
+  };
+}
+
+function RegenerateModal({
+  prompt,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  prompt: Prompt;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (content: string, params: Record<string, unknown>) => void;
+}) {
+  const d = regenDefaults(prompt);
+  const [content, setContent] = useState(prompt.content);
+  const [models, setModels] = useState<string[] | null>(null);
+  const [comfyDown, setComfyDown] = useState(false);
+  const [model, setModel] = useState(d.model);
+  const [seed, setSeed] = useState(() => String(Math.floor(Math.random() * 1_000_000)));
+  const [steps, setSteps] = useState(d.steps || '8');
+  const [cfg, setCfg] = useState(d.cfg || '1');
+  const [sampler, setSampler] = useState(d.sampler || 'er_sde');
+  const [scheduler, setScheduler] = useState(d.scheduler || 'beta');
+  const [width, setWidth] = useState(d.width);
+  const [height, setHeight] = useState(d.height);
+
+  useEffect(() => {
+    api
+      .listGenModels()
+      .then((r) => {
+        setModels(r.models);
+        setComfyDown(!r.comfyReachable);
+      })
+      .catch(() => setModels([]));
+  }, []);
+
+  const same = content.trim() === prompt.content.trim();
+  const modelMissing =
+    models !== null && model !== '' && !models.includes(model);
+
+  function submit() {
+    const params: Record<string, unknown> = {};
+    if (seed && Number.isFinite(Number(seed))) params.seed = Number(seed);
+    if (model) params.model = model;
+    if (steps && Number.isFinite(Number(steps))) params.steps = Number(steps);
+    if (cfg && Number.isFinite(Number(cfg))) params.cfg = Number(cfg);
+    if (sampler) params.sampler = sampler;
+    if (scheduler) params.scheduler = scheduler;
+    if (width && Number.isFinite(Number(width))) params.width = Number(width);
+    if (height && Number.isFinite(Number(height))) params.height = Number(height);
+    onSubmit(content, params);
+  }
+
+  return (
+    <div className={styles.modalOverlay} onClick={onClose}>
+      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+        <div className={styles.modalHead}>
+          <span>✦ 重新生成</span>
+          <button className={styles.modalClose} onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        <div className={same ? styles.originHint : `${styles.originHint} ${styles.originWarn}`}>
+          {same
+            ? '正文未修改：新图将挂回本条目名下。'
+            : '正文已修改：将创建新条目（记 remixOf 指回本条），原条目不动。'}
+        </div>
+        <div className={styles.regenForm}>
+          <label className={styles.regenLabel}>正文（可改）</label>
+          <textarea
+            rows={7}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+          />
+          <div className={styles.regenGrid}>
+            <div>
+              <label className={styles.regenLabel}>模型</label>
+              <select
+                value={models && model && !models.includes(model) ? '__missing' : model}
+                onChange={(e) => setModel(e.target.value === '__missing' ? model : e.target.value)}
+              >
+                {modelMissing && <option value="__missing">{model}（本机未找到）</option>}
+                {models === null && <option value="">加载中…</option>}
+                {(models ?? []).map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              {modelMissing && (
+                <div className={styles.modelWarn}>本机没有这个模型——换一个再生成。</div>
+              )}
+              {comfyDown && <div className={styles.modelWarn}>ComfyUI 未运行,提交会失败。</div>}
+            </div>
+            <div>
+              <label className={styles.regenLabel}>seed（🎲 换随机）</label>
+              <div className={styles.seedRow}>
+                <input value={seed} onChange={(e) => setSeed(e.target.value)} />
+                <button
+                  type="button"
+                  title="随机换一个 seed"
+                  onClick={() => setSeed(String(Math.floor(Math.random() * 1_000_000)))}
+                >
+                  🎲
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className={styles.regenLabel}>steps</label>
+              <input value={steps} onChange={(e) => setSteps(e.target.value)} />
+            </div>
+            <div>
+              <label className={styles.regenLabel}>cfg</label>
+              <input value={cfg} onChange={(e) => setCfg(e.target.value)} />
+            </div>
+            <div>
+              <label className={styles.regenLabel}>sampler</label>
+              <input value={sampler} onChange={(e) => setSampler(e.target.value)} />
+            </div>
+            <div>
+              <label className={styles.regenLabel}>scheduler</label>
+              <input value={scheduler} onChange={(e) => setScheduler(e.target.value)} />
+            </div>
+            <div>
+              <label className={styles.regenLabel}>宽</label>
+              <input value={width} onChange={(e) => setWidth(e.target.value)} />
+            </div>
+            <div>
+              <label className={styles.regenLabel}>高</label>
+              <input value={height} onChange={(e) => setHeight(e.target.value)} />
+            </div>
+          </div>
+        </div>
+        <div className={styles.modalActions}>
+          <button onClick={onClose}>取消</button>
+          <button className={styles.regenBtn} onClick={submit} disabled={busy}>
+            {busy ? '提交中…' : '生成'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function DetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -241,6 +404,11 @@ export default function DetailPage() {
   // i2v:assetId → job 视图;轮询未完结任务,成功后刷新资产列表
   const [i2vJobs, setI2vJobs] = useState<Record<string, GenJobView>>({});
   const [i2vBusy, setI2vBusy] = useState<Set<string>>(new Set());
+
+  // t2i:重新生成任务(详情页级,单个)
+  const [regenOpen, setRegenOpen] = useState(false);
+  const [regenBusy, setRegenBusy] = useState(false);
+  const [t2iJob, setT2iJob] = useState<GenJobView | null>(null);
 
   const refreshAssets = useCallback(async () => {
     try {
@@ -291,6 +459,19 @@ export default function DetailPage() {
     }
   }
 
+  async function handleRegenerate(content: string, params: Record<string, unknown>) {
+    setRegenBusy(true);
+    try {
+      const job = await api.regenerate(id, content, params);
+      setT2iJob(job);
+      setRegenOpen(false);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '提交失败');
+    } finally {
+      setRegenBusy(false);
+    }
+  }
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -311,6 +492,27 @@ export default function DetailPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // t2i 轮询:完成时,挂回本条目的刷新;新条目的跳过去
+  useEffect(() => {
+    if (!t2iJob || (t2iJob.status !== 'pending' && t2iJob.status !== 'running')) return;
+    const timer = setInterval(async () => {
+      try {
+        const job = await api.getGenJob(t2iJob.id);
+        setT2iJob(job);
+        if (job.status !== 'pending' && job.status !== 'running') {
+          if (job.status === 'success' && job.promptId && job.promptId !== id) {
+            navigate(`/prompts/${job.promptId}`);
+          } else {
+            load();
+          }
+        }
+      } catch {
+        // best-effort poll
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [t2iJob?.id, t2iJob?.status, id, load, navigate]);
 
   const rendered = prompt ? renderTemplate(prompt.content, values) : '';
 
@@ -594,17 +796,39 @@ export default function DetailPage() {
         <section className={styles.paramSection}>
           <div className={styles.paramHead}>
             <h2 className={styles.sectionTitle}>生成参数</h2>
-            <button
-              onClick={async () => {
-                const lines = Object.entries(prompt.parameters)
-                  .filter(([, v]) => v)
-                  .map(([k, v]) => `${k}: ${v}`);
-                if (lines.length > 0) await navigator.clipboard.writeText(lines.join('\n'));
-              }}
-            >
-              复制全部
-            </button>
+            <div className={styles.paramActions}>
+              <button
+                onClick={async () => {
+                  const lines = Object.entries(prompt.parameters!)
+                    .filter(([, v]) => v)
+                    .map(([k, v]) => `${k}: ${v}`);
+                  if (lines.length > 0) await navigator.clipboard.writeText(lines.join('\n'));
+                }}
+              >
+                复制全部
+              </button>
+              <button
+                className={styles.regenBtn}
+                onClick={() => setRegenOpen(true)}
+                disabled={regenBusy || (t2iJob?.status === 'pending' || t2iJob?.status === 'running')}
+                title="用这份正文和参数重新生成一张图"
+              >
+                ✦ 重新生成
+              </button>
+            </div>
           </div>
+          {t2iJob && (t2iJob.status === 'pending' || t2iJob.status === 'running') && (
+            <div className={styles.regenStatus}>
+              <span className={styles.jobSpin} />
+              生成中…（Krea2 文生图，几分钟；可关页面，任务在后台跑）
+            </div>
+          )}
+          {t2iJob?.status === 'failed' && (
+            <div className={styles.batchError}>生成失败：{t2iJob.error ?? '未知错误'}</div>
+          )}
+          {t2iJob?.status === 'cancelled' && (
+            <div className={styles.batchError}>生成已取消</div>
+          )}
           <div className={styles.paramGrid}>
             {Object.entries(prompt.parameters).map(([key, value]) => (
               <div key={key} className={styles.paramItem}>
@@ -745,6 +969,15 @@ export default function DetailPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {regenOpen && prompt && (
+        <RegenerateModal
+          prompt={prompt}
+          busy={regenBusy}
+          onClose={() => setRegenOpen(false)}
+          onSubmit={handleRegenerate}
+        />
       )}
     </div>
   );

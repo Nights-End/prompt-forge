@@ -421,6 +421,102 @@
   border-radius: 6px;
 }
 
+.paramActions {
+  display: flex;
+  gap: 8px;
+}
+
+.regenBtn {
+  color: var(--accent-2);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-2) 45%, transparent);
+}
+
+.regenBtn:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.regenStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  margin: 8px 0 4px;
+}
+
+/* ---- 重新生成 modal ---- */
+.regenForm label,
+.regenLabel {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 10px 0 4px;
+}
+
+.regenForm textarea,
+.regenForm input,
+.regenForm select {
+  font-size: 13px;
+}
+
+.regenForm textarea {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  min-height: 110px;
+  width: 100%;
+  resize: vertical;
+}
+
+.regenGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px 12px;
+}
+
+.regenGrid > div:first-child {
+  grid-column: 1 / -1;
+}
+
+.seedRow {
+  display: flex;
+  gap: 6px;
+}
+
+.seedRow input {
+  flex: 1;
+  min-width: 0;
+}
+
+.seedRow button {
+  flex-shrink: 0;
+  padding: 8px 12px;
+}
+
+.originHint {
+  font-size: 12.5px;
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  margin-bottom: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+
+.originWarn {
+  border-color: color-mix(in srgb, var(--pink) 35%, transparent);
+  background: var(--pink-soft);
+  color: var(--pink);
+}
+
+.modelWarn {
+  font-size: 12px;
+  color: var(--danger);
+  margin-top: 4px;
+}
+
 .paramGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;

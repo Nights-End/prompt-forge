@@ -6,6 +6,7 @@ import type { PromptRepository } from '../db/prompts.js';
 import type { AssetRepository } from '../db/assets.js';
 import type { GenJobRepository, GenJob } from '../db/genJobs.js';
 import { ComfyClient } from './comfyClient.js';
+import { buildT2iGraph, type T2iParams } from '../t2i/template.js';
 import {
   buildI2vGraph,
   POLL_INTERVAL_MS,
@@ -21,6 +22,9 @@ export interface GenJobView {
   status: GenJob['status'];
   error: string | null;
   outputAssetId: string | null;
+  kind: GenJob['kind'];
+  /** t2i:本次提交的正文与采样参数 */
+  params?: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
   /** 队列信息(有 ComfyUI 时) */
@@ -35,6 +39,8 @@ function toView(job: GenJob, queue?: { running: number; pending: number }): GenJ
     status: job.status,
     error: job.error,
     outputAssetId: job.outputAssetId,
+    kind: job.kind,
+    params: job.params,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
     queue,
@@ -94,7 +100,20 @@ export function createGenRouter(
       return;
     }
     if (!entry.status?.completed) return; // still queued/running
-    // Success: collect the mp4 from the first node with a gif/video output.
+    if (job.kind === 't2i') {
+      // t2i: collect the png from the first node with an image output.
+      for (const output of Object.values(entry.outputs ?? {})) {
+        const img = output.images?.[0];
+        if (!img) continue;
+        const { bytes, mime } = await comfy.fetchOutput(img.subfolder, img.filename);
+        const asset = await persistImage(job, img.filename, bytes, mime);
+        jobRepo.update(job.id, { status: 'success', outputAssetId: asset.id, error: null });
+        return;
+      }
+      jobRepo.update(job.id, { status: 'failed', error: 'no image output' });
+      return;
+    }
+    // i2v: collect the mp4 from the first node with a gif/video output.
     for (const output of Object.values(entry.outputs ?? {})) {
       const gif = output.gifs?.[0];
       if (!gif) continue;
@@ -118,6 +137,18 @@ export function createGenRouter(
   }
 
   async function submitJob(job: GenJob) {
+    if (job.kind === 't2i') {
+      // t2i params carry everything (content may differ from prompt.content).
+      const p = job.params as T2iParams | null;
+      if (!p || typeof p.content !== 'string' || !p.content.trim()) {
+        jobRepo.update(job.id, { status: 'failed', error: 'job params missing content' });
+        return;
+      }
+      const graph = buildT2iGraph(p, `forge-t2i/${job.id.slice(0, 8)}`);
+      const submitted = await comfy.submit(graph);
+      jobRepo.update(job.id, { comfyPromptId: submitted.promptId, status: 'running' });
+      return;
+    }
     const prompt = repo.getById(job.promptId);
     const asset = assetRepo.getById(job.sourceAssetId);
     if (!prompt || !asset || asset.promptId !== prompt.id) {
@@ -175,6 +206,38 @@ export function createGenRouter(
         size: stat.size,
         mimeType: mime.startsWith('video/') ? mime : 'video/mp4',
         i2vOf: job.sourceAssetId,
+      },
+    });
+  }
+
+  async function persistImage(
+    job: GenJob,
+    fileName: string,
+    bytes: Uint8Array,
+    mime: string,
+  ) {
+    const assetId = randomUUID();
+    const isJpg = mime.includes('jpeg');
+    const ext = isJpg ? 'jpg' : 'png';
+    const storagePath = `${job.promptId}/${assetId}.${ext}`;
+    const dest = storagePathToFs(uploadsDir, storagePath);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    // Write through a Buffer copy and verify on disk (see persistVideo).
+    const payload = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    fs.writeFileSync(dest, payload);
+    const stat = fs.statSync(dest);
+    if (stat.size !== bytes.byteLength) {
+      throw new Error(`short write: ${stat.size} of ${bytes.byteLength} bytes`);
+    }
+    return assetRepo.create({
+      promptId: job.promptId,
+      kind: 'image',
+      fileName: fileName.replace(/\.[^.]*$/, '') + '.' + ext,
+      storagePath,
+      metadata: {
+        size: stat.size,
+        mimeType: isJpg ? 'image/jpeg' : 'image/png',
+        genParams: job.params,
       },
     });
   }
@@ -261,6 +324,108 @@ export function createGenRouter(
     // Kick the first poll immediately so submission errors surface fast.
     const fresh = jobRepo.getById(job.id);
     if (fresh) advance(fresh).catch((e) => console.error('[i2v] advance failed:', e));
+    res.status(201).json(toView(job));
+  });
+
+  // t2i: list local ComfyUI UNETLoader models for the regenerate form.
+  router.get('/models', async (_req, res) => {
+    const reachable = await comfy.ping();
+    if (!reachable) {
+      res.json({ comfyReachable: false, models: [] });
+      return;
+    }
+    try {
+      const models = await comfy.listUnetModels();
+      res.json({ comfyReachable: true, models });
+    } catch {
+      res.json({ comfyReachable: false, models: [] });
+    }
+  });
+
+  // t2i: regenerate an image from (possibly edited) content + params.
+  // 归属(用户拍板):正文未改 → 新图挂回原条目;正文已改 → 新建条目,
+  // parameters 记 remixOf 指回原条目,原条目不动。
+  router.post('/prompts/:id/regenerate', async (req, res) => {
+    const prompt = repo.getById(req.params.id);
+    if (!prompt) {
+      res.status(404).json({ error: 'prompt not found' });
+      return;
+    }
+    const body = (req.body ?? {}) as { content?: unknown; params?: unknown };
+    const content = typeof body.content === 'string' ? body.content.trim() : '';
+    if (!content) {
+      res.status(400).json({ error: 'content required' });
+      return;
+    }
+    const raw = (typeof body.params === 'object' && body.params !== null ? body.params : {}) as Record<string, unknown>;
+    const num = (v: unknown): number | undefined =>
+      typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+    const str = (v: unknown): string | undefined =>
+      typeof v === 'string' && v.trim() ? v.trim() : undefined;
+    const p: Record<string, unknown> = {};
+    if (num(raw.seed) !== undefined) p.seed = num(raw.seed);
+    if (str(raw.model) !== undefined) p.model = str(raw.model);
+    if (str(raw.unetName) !== undefined) p.unetName = str(raw.unetName);
+    if (num(raw.steps) !== undefined) p.steps = num(raw.steps);
+    if (num(raw.cfg) !== undefined) p.cfg = num(raw.cfg);
+    if (str(raw.sampler) !== undefined) p.sampler = str(raw.sampler);
+    if (str(raw.scheduler) !== undefined) p.scheduler = str(raw.scheduler);
+    if (num(raw.width) !== undefined) p.width = num(raw.width);
+    if (num(raw.height) !== undefined) p.height = num(raw.height);
+
+    const same = content === prompt.content.trim();
+    let targetId = prompt.id;
+    if (!same) {
+      const created = repo.create({
+        title: `${prompt.title}（重生成）`,
+        content,
+        category: prompt.category,
+        tags: prompt.tags,
+        parameters: { ...p, remixOf: prompt.id },
+      });
+      targetId = created.id;
+    }
+
+    // Dedupe: an active t2i job for the target prompt → return it (200).
+    const active = jobRepo
+      .listActive()
+      .find((j) => j.kind === 't2i' && j.promptId === targetId);
+    if (active) {
+      ensurePolling();
+      res.status(200).json(toView(active));
+      return;
+    }
+    if (jobRepo.listActive().length >= MAX_ACTIVE_JOBS) {
+      res.status(503).json({ error: `too many active jobs (max ${MAX_ACTIVE_JOBS})` });
+      return;
+    }
+    if (!(await comfy.ping())) {
+      res.status(503).json({ error: 'ComfyUI 不可达(未运行?)' });
+      return;
+    }
+
+    const jobParams: T2iParams = {
+      content,
+      seed:
+        (p.seed as number | undefined) ??
+        Math.floor(Math.random() * Number.MAX_SAFE_INTEGER),
+      unetName: (p.unetName as string | undefined) ?? (p.model as string | undefined),
+      steps: p.steps as number | undefined,
+      cfg: p.cfg as number | undefined,
+      samplerName: p.sampler as string | undefined,
+      scheduler: p.scheduler as string | undefined,
+      width: p.width as number | undefined,
+      height: p.height as number | undefined,
+    };
+    const job = jobRepo.create({
+      promptId: targetId,
+      sourceAssetId: '',
+      kind: 't2i',
+      params: jobParams as unknown as Record<string, unknown>,
+    });
+    ensurePolling();
+    const fresh = jobRepo.getById(job.id);
+    if (fresh) advance(fresh).catch((e) => console.error('[t2i] advance failed:', e));
     res.status(201).json(toView(job));
   });
 

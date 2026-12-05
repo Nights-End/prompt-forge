@@ -9,7 +9,10 @@ export interface ComfyHistoryEntry {
   status?: { status_str?: string; completed?: boolean };
   outputs?: Record<
     string,
-    { gifs?: { filename: string; subfolder: string; type: string }[] }
+    {
+      gifs?: { filename: string; subfolder: string; type: string }[];
+      images?: { filename: string; subfolder: string; type: string }[];
+    }
   >;
 }
 
@@ -99,6 +102,18 @@ export class ComfyClient {
       queue_pending: unknown[];
     }>('/queue');
     return { running: q.queue_running.length, pending: q.queue_pending.length };
+  }
+
+  /** UNETLoader 节点可选的模型枚举(ComfyUI /object_info)。 */
+  async listUnetModels(): Promise<string[]> {
+    const info = await this.req<
+      Record<string, { input?: { required?: Record<string, unknown> } }>
+    >('/object_info/UNETLoader');
+    const unet = info['UNETLoader']?.input?.required?.unet_name;
+    if (Array.isArray(unet) && Array.isArray(unet[0])) {
+      return unet[0].filter((m): m is string => typeof m === 'string');
+    }
+    return [];
   }
 
   async fetchOutput(

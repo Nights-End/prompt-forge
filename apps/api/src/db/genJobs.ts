@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 
 export type GenJobStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled';
+export type GenJobKind = 'i2v' | 't2i';
 
 export interface GenJob {
   id: string;
@@ -11,6 +12,9 @@ export interface GenJob {
   status: GenJobStatus;
   error: string | null;
   outputAssetId: string | null;
+  kind: GenJobKind;
+  /** t2i:正文+采样参数(重启重提交的完整还原源);i2v:null */
+  params: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -23,21 +27,33 @@ interface JobRow {
   status: string;
   error: string | null;
   outputAssetId: string | null;
+  kind: string;
+  params: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 function rowToJob(row: JobRow): GenJob {
-  return { ...row, status: row.status as GenJobStatus };
+  return {
+    ...row,
+    status: row.status as GenJobStatus,
+    kind: (row.kind as GenJobKind) ?? 'i2v',
+    params: row.params ? (JSON.parse(row.params) as Record<string, unknown>) : null,
+  };
 }
 
 const COLUMNS =
-  'id, promptId, sourceAssetId, comfyPromptId, status, error, outputAssetId, createdAt, updatedAt';
+  'id, promptId, sourceAssetId, comfyPromptId, status, error, outputAssetId, kind, params, createdAt, updatedAt';
 
 export class GenJobRepository {
   constructor(private db: Database.Database) {}
 
-  create(input: { promptId: string; sourceAssetId: string }): GenJob {
+  create(input: {
+    promptId: string;
+    sourceAssetId: string;
+    kind?: GenJobKind;
+    params?: Record<string, unknown> | null;
+  }): GenJob {
     const now = new Date().toISOString();
     const row: JobRow = {
       id: randomUUID(),
@@ -47,15 +63,17 @@ export class GenJobRepository {
       status: 'pending',
       error: null,
       outputAssetId: null,
+      kind: input.kind ?? 'i2v',
+      params: input.params ? JSON.stringify(input.params) : null,
       createdAt: now,
       updatedAt: now,
     };
     this.db
       .prepare(
         `INSERT INTO gen_jobs
-           (id, promptId, sourceAssetId, comfyPromptId, status, error, outputAssetId, createdAt, updatedAt)
+           (id, promptId, sourceAssetId, comfyPromptId, status, error, outputAssetId, kind, params, createdAt, updatedAt)
          VALUES
-           (@id, @promptId, @sourceAssetId, @comfyPromptId, @status, @error, @outputAssetId, @createdAt, @updatedAt)`,
+           (@id, @promptId, @sourceAssetId, @comfyPromptId, @status, @error, @outputAssetId, @kind, @params, @createdAt, @updatedAt)`,
       )
       .run(row);
     return rowToJob(row);

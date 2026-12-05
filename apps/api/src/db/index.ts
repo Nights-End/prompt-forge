@@ -138,6 +138,13 @@ const MIGRATIONS: string[] = [
   // 2026-12-05: hq 档连根砍,代码不再读写此列(历史行保留),新行走 DEFAULT 'fast'。
   // Must survive restarts: the poll loop resubmits from this column.
   `ALTER TABLE gen_jobs ADD COLUMN quality TEXT NOT NULL DEFAULT 'fast';`,
+  // v12: t2i 重生成任务(2026-12-05)。kind 区分 i2v/t2i;params 存 JSON
+  // (t2i 的正文与采样参数——重启重提交要从 job 还原,不能只靠 prompt.content,
+  // 因为重生成允许改正文而产物归属可能另建条目)。
+  `
+    ALTER TABLE gen_jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'i2v';
+    ALTER TABLE gen_jobs ADD COLUMN params TEXT;
+  `,
 ];
 
 function migrate(db: Database.Database): void {

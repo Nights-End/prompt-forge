@@ -61,6 +61,8 @@ export interface GenJobView {
   status: GenJobStatus;
   error: string | null;
   outputAssetId: string | null;
+  kind?: 'i2v' | 't2i';
+  params?: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
   queue?: { running: number; pending: number };
