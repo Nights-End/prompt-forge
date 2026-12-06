@@ -42,19 +42,49 @@ export default function PromptForm({ initial, submitLabel, onSubmit, onCancel }:
     onSubmit(form);
   }
 
-  function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
+  const [dragActive, setDragActive] = useState(false);
+  const [ignoredCount, setIgnoredCount] = useState(0);
+
+  function isImageFile(file: File) {
+    // 部分来源（如桌面拖拽）不带 MIME，按扩展名兜底
+    return (
+      file.type.startsWith('image/') ||
+      /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(file.name)
+    );
+  }
+
+  function addFiles(files: File[]) {
+    const images = files.filter(isImageFile);
+    setIgnoredCount(files.length - images.length);
+    if (images.length === 0) return;
     setForm((f) => ({
       ...f,
       images: [
         ...f.images,
-        ...files.map((file, i) => ({
+        ...images.map((file, i) => ({
           key: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 8)}`,
           file,
           params: {},
         })),
       ],
     }));
+  }
+
+  function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    addFiles(Array.from(e.target.files ?? []));
+    // 清空以便连续选择同一文件时也能触发 change
+    e.target.value = '';
+  }
+
+  function handleDragLeave(e: React.DragEvent) {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setDragActive(false);
+  }
+
+  function handleDrop(e: React.DragEvent) {
+    e.preventDefault();
+    setDragActive(false);
+    addFiles(Array.from(e.dataTransfer.files ?? []));
   }
 
   function removeImage(index: number) {
@@ -220,18 +250,42 @@ export default function PromptForm({ initial, submitLabel, onSubmit, onCancel }:
       </label>
 
       {form.type === 'multimodal' && (
-        <div className={styles.field}>
+        <div
+          className={styles.field}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            setDragActive(true);
+          }}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
           <span>图片</span>
-          <label className={styles.fileBtn}>
-            选择图片…
-            <input
-              type="file"
-              multiple
-              accept="image/*"
-              hidden
-              onChange={handleFiles}
-            />
-          </label>
+          <div
+            className={
+              dragActive ? `${styles.dropZone} ${styles.dropZoneActive}` : styles.dropZone
+            }
+          >
+            <label className={styles.fileBtn}>
+              选择图片…
+              <input
+                type="file"
+                multiple
+                accept="image/*"
+                hidden
+                onChange={handleFiles}
+              />
+            </label>
+            <span className={styles.dropHint}>
+              {dragActive ? '松开即可添加图片' : '或将图片拖拽到此处（支持多张）'}
+            </span>
+          </div>
+          {ignoredCount > 0 && (
+            <span className={styles.dropIgnored}>
+              已忽略 {ignoredCount} 个非图片文件
+            </span>
+          )}
           {form.existingImages.length > 0 && (
             <>
               <span className={styles.imageSectionLabel}>已有图片（可编辑生成参数）</span>
