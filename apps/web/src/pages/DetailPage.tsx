@@ -496,6 +496,20 @@ export default function DetailPage() {
     load();
   }, [load]);
 
+  // 刷新后恢复本条目的 t2i 任务状态(失败/进行中都要能接上,重试按钮不丢)
+  useEffect(() => {
+    if (!id) return;
+    api
+      .listGenJobs()
+      .then((jobs) => {
+        const mine = jobs.find((j) => j.kind === 't2i' && j.promptId === id);
+        if (mine) setT2iJob(mine);
+      })
+      .catch(() => {
+        // best-effort restore
+      });
+  }, [id]);
+
   // t2i 轮询:完成时,挂回本条目的刷新;新条目的跳过去
   useEffect(() => {
     if (!t2iJob || (t2iJob.status !== 'pending' && t2iJob.status !== 'running')) return;
@@ -827,7 +841,22 @@ export default function DetailPage() {
             </div>
           )}
           {t2iJob?.status === 'failed' && (
-            <div className={styles.batchError}>生成失败：{t2iJob.error ?? '未知错误'}</div>
+            <div className={styles.batchError}>
+              生成失败：{t2iJob.error ?? '未知错误'}{' '}
+              <button
+                className={styles.regenRetry}
+                onClick={async () => {
+                  try {
+                    const job = await api.retryGenJob(t2iJob.id);
+                    setT2iJob(job);
+                  } catch (e) {
+                    alert(e instanceof Error ? e.message : '重试失败');
+                  }
+                }}
+              >
+                重试
+              </button>
+            </div>
           )}
           {t2iJob?.status === 'cancelled' && (
             <div className={styles.batchError}>生成已取消</div>

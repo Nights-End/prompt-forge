@@ -148,6 +148,9 @@ export const api = {
     request<GenJobView>(`/gen/jobs/${jobId}`, { method: 'DELETE' }),
   listGenModels: () =>
     request<{ comfyReachable: boolean; models: string[] }>('/gen/models'),
+  listGenJobs: () => request<GenJobView[]>('/gen/jobs'),
+  retryGenJob: (jobId: string) =>
+    request<GenJobView>(`/gen/jobs/${jobId}/retry`, { method: 'POST' }),
   regenerate: (promptId: string, content: string, params: Record<string, unknown>) =>
     request<GenJobView>(`/gen/prompts/${promptId}/regenerate`, {
       method: 'POST',

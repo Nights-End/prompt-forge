@@ -103,12 +103,16 @@ export class ComfyClient {
     return all[promptId] ?? null;
   }
 
-  async queue(): Promise<{ running: number; pending: number }> {
+  async queue(): Promise<{ running: number; pending: number; ids: string[] }> {
     const q = await this.req<{
       queue_running: unknown[];
       queue_pending: unknown[];
     }>('/queue');
-    return { running: q.queue_running.length, pending: q.queue_pending.length };
+    // 每个元素形状 [number, prompt_id, prompt, ...];防御性解析,失败不致命。
+    const ids = [...q.queue_running, ...q.queue_pending]
+      .map((item) => (Array.isArray(item) && typeof item[1] === 'string' ? (item[1] as string) : null))
+      .filter((x): x is string => x !== null);
+    return { running: q.queue_running.length, pending: q.queue_pending.length, ids };
   }
 
   /** UNETLoader 节点可选的模型枚举(ComfyUI /object_info)。 */

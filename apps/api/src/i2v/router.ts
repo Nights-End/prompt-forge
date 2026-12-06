@@ -85,7 +85,7 @@ export function createGenRouter(
     }
   }
 
-  async function advance(job: GenJob) {
+  async advance(job: GenJob) {
     if (!job.comfyPromptId) {
       // Not yet submitted — submit now (covers both fresh jobs and jobs that
       // survived a restart without ever reaching ComfyUI).
@@ -94,6 +94,10 @@ export function createGenRouter(
     }
     const entry = await comfy.history(job.comfyPromptId);
     if (!entry) {
+      // history 只含执行完的任务;排队/执行中的要查 /queue。
+      // 在队列里 ≠ ComfyUI 重启丢了,不能判 stale。
+      const q = await comfy.queue().catch(() => undefined);
+      if (q?.ids.includes(job.comfyPromptId)) return;
       maybeStale(job);
       return;
     }
@@ -130,7 +134,11 @@ export function createGenRouter(
   }
 
   function maybeStale(job: GenJob) {
-    const age = Date.now() - Date.parse(job.createdAt);
+    // 年龄从 updatedAt 算(≈最后一次提交成功/状态写入的时刻),不是 createdAt:
+    // 任务创建和提交之间可能隔很久(重试死循环/排队),用 createdAt 会把
+    // 还活着的任务误判枪毙(2026-12-06 实案:01:03 创建 01:10 提交,02:09 被杀,
+    // 而 ComfyUI 侧任务 success 出图了没收)。
+    const age = Date.now() - Date.parse(job.updatedAt);
     if (age > STALE_PENDING_MS) {
       jobRepo.update(job.id, {
         status: 'failed',
@@ -441,6 +449,42 @@ export function createGenRouter(
     const fresh = jobRepo.getById(job.id);
     if (fresh) advance(fresh).catch((e) => console.error('[t2i] advance failed:', e));
     res.status(201).json(toView(job));
+  });
+
+  // 失败/取消的任务一键复活:
+  // - ComfyUI 侧 history 有记录 → 保留 comfyPromptId,轮询直接收图(不重跑 GPU)
+  // - 没记录(真重启丢了) → 清 comfyPromptId,按 job 存的 params 重提交
+  router.post('/jobs/:id/retry', async (req, res) => {
+    const job = jobRepo.getById(req.params.id);
+    if (!job) {
+      res.status(404).json({ error: 'not found' });
+      return;
+    }
+    if (job.status === 'pending' || job.status === 'running') {
+      res.json(toView(job));
+      return;
+    }
+    if (jobRepo.listActive().length >= MAX_ACTIVE_JOBS) {
+      res.status(503).json({ error: `too many active jobs (max ${MAX_ACTIVE_JOBS})` });
+      return;
+    }
+    let updated: GenJob | null = job;
+    if (job.comfyPromptId) {
+      const entry = await comfy.history(job.comfyPromptId).catch(() => null);
+      updated = entry
+        ? jobRepo.update(job.id, { status: 'pending', error: null })
+        : jobRepo.update(job.id, { comfyPromptId: null, status: 'pending', error: null });
+    } else {
+      updated = jobRepo.update(job.id, { status: 'pending', error: null });
+    }
+    if (!updated) {
+      res.status(404).json({ error: 'not found' });
+      return;
+    }
+    ensurePolling();
+    const fresh = jobRepo.getById(job.id);
+    if (fresh) advance(fresh).catch((e) => console.error('[gen] advance failed:', e));
+    res.json(toView(updated));
   });
 
   router.delete('/jobs/:id', async (req, res) => {
