@@ -214,16 +214,27 @@ export default function ListPage() {
   }, []);
 
   const saveState = useCallback(() => {
+    const write = (state: SavedListState) => {
+      sessionStorage.setItem(LIST_STATE_KEY, JSON.stringify(state));
+    };
+    const state = stateRef.current;
+    const scrollY = scrollYRef.current;
     try {
-      sessionStorage.setItem(
-        LIST_STATE_KEY,
-        JSON.stringify({
-          ...stateRef.current,
-          scrollY: scrollYRef.current,
-        } satisfies SavedListState),
-      );
+      write({ ...state, scrollY });
+      return;
     } catch {
-      // sessionStorage may be full; state preservation is best-effort
+      // 5MB quota: drop thumbnails and keep only the first page, which still
+      // restores the top of the list instead of losing all navigation state.
+    }
+    try {
+      write({
+        ...state,
+        prompts: state.prompts.slice(0, PAGE_SIZE),
+        assetMap: {},
+        scrollY,
+      });
+    } catch {
+      // still too large -> state preservation is best-effort
     }
   }, []);
 
@@ -334,6 +345,7 @@ export default function ListPage() {
         <input
           className={styles.search}
           type="search"
+          aria-label="搜索提示词"
           placeholder="搜索提示词…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -430,9 +442,18 @@ export default function ListPage() {
             >
               <div
                 className={styles.cardBody}
+                role="button"
+                tabIndex={0}
+                aria-pressed={selectMode ? selected.has(p.id) : undefined}
                 onClick={() =>
                   selectMode ? toggleSelect(p.id) : navigate(`/prompts/${p.id}`)
                 }
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  e.preventDefault();
+                  if (selectMode) toggleSelect(p.id);
+                  else navigate(`/prompts/${p.id}`);
+                }}
               >
                 {thumb && (
                   <img
@@ -514,7 +535,9 @@ export default function ListPage() {
         <div
           className={styles.lightbox}
           onClick={() => setPreviewUrl(null)}
-          role="presentation"
+          role="dialog"
+          aria-modal="true"
+          aria-label="图片预览"
         >
           <img
             className={styles.lightboxImg}

@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { api } from '../api/client';
+import { copyText } from '../utils/clipboard';
+import { useEscape } from '../utils/useEscape';
 import {
   BUILTIN_PRESETS,
   EXTRA_SYSTEM_PROMPT_MAX,
@@ -90,7 +92,7 @@ function AssistantMessage({
   const [copied, setCopied] = useState(false);
 
   async function handleCopy() {
-    await navigator.clipboard.writeText(message.content);
+    if (!(await copyText(message.content))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }
@@ -120,7 +122,7 @@ function UserMessage({ message }: { message: ConversationMessage }) {
   const [copied, setCopied] = useState(false);
 
   async function handleCopy() {
-    await navigator.clipboard.writeText(message.content);
+    if (!(await copyText(message.content))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }
@@ -180,6 +182,8 @@ function PresetManager({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
+
+  useEscape(onClose);
 
   function resetForm() {
     setEditing(null);
@@ -264,7 +268,13 @@ function PresetManager({
 
   return (
     <div className={styles.modalOverlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+      <div
+        className={styles.modal}
+        role="dialog"
+        aria-modal="true"
+        aria-label="管理预设"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className={styles.modalHead}>
           <span>管理预设</span>
           <button className={styles.smallBtn} onClick={onClose}>
@@ -1148,8 +1158,8 @@ export default function WorkshopPage() {
   }
 
   async function handleCopyEditor() {
-    await navigator.clipboard.writeText(currentPrompt);
-    setBanner('当前提示词已复制');
+    const ok = await copyText(currentPrompt);
+    setBanner(ok ? '当前提示词已复制' : '复制失败，请手动选择文本');
     setTimeout(() => setBanner(''), 1500);
   }
 

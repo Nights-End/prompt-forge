@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
+import { copyText } from '../utils/clipboard';
+import { useEscape } from '../utils/useEscape';
 import {
   Asset,
   GenJobView,
@@ -66,6 +68,8 @@ function AssetThumb({
   const genParams = getAssetGenParams(asset);
   const [paramsOpen, setParamsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEscape(() => setParamsOpen(false));
   const jobActive =
     i2vJob?.status === 'pending' || i2vJob?.status === 'running';
   const cardCls = [
@@ -160,7 +164,13 @@ function AssetThumb({
       </div>
       {Object.keys(genParams).length > 0 && paramsOpen && (
         <div className={styles.modalOverlay} onClick={() => setParamsOpen(false)}>
-          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+          <div
+            className={styles.modal}
+            role="dialog"
+            aria-modal="true"
+            aria-label="生成参数"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className={styles.modalHead}>
               <span>生成参数</span>
               <button className={styles.modalClose} onClick={() => setParamsOpen(false)}>
@@ -181,7 +191,7 @@ function AssetThumb({
                   const lines = Object.entries(genParams)
                     .filter(([, v]) => v)
                     .map(([k, v]) => `${k}: ${v}`);
-                  if (lines.length > 0) await navigator.clipboard.writeText(lines.join('\n'));
+                  if (lines.length > 0) await copyText(lines.join('\n'));
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1500);
                 }}
@@ -283,6 +293,8 @@ function RegenerateModal({
   const [width, setWidth] = useState(d.width);
   const [height, setHeight] = useState(d.height);
 
+  useEscape(onClose);
+
   useEffect(() => {
     api
       .listGenModels()
@@ -312,7 +324,13 @@ function RegenerateModal({
 
   return (
     <div className={styles.modalOverlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+      <div
+        className={styles.modal}
+        role="dialog"
+        aria-modal="true"
+        aria-label="重新生成"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className={styles.modalHead}>
           <span>✦ 重新生成</span>
           <button className={styles.modalClose} onClick={onClose}>
@@ -426,6 +444,8 @@ export default function DetailPage() {
     variables: { name: string; values: string[] }[];
   } | null>(null);
   const [templatizeError, setTemplatizeError] = useState('');
+
+  useEscape(() => setTemplateDraft(null));
 
   // i2v:assetId → job 视图;轮询未完结任务,成功后刷新资产列表
   const [i2vJobs, setI2vJobs] = useState<Record<string, GenJobView>>({});
@@ -646,7 +666,7 @@ export default function DetailPage() {
   }
 
   async function handleCopy() {
-    await navigator.clipboard.writeText(rendered);
+    if (!(await copyText(rendered))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }
@@ -868,7 +888,7 @@ export default function DetailPage() {
                   const lines = Object.entries(prompt.parameters!)
                     .filter(([, v]) => v)
                     .map(([k, v]) => `${k}: ${v}`);
-                  if (lines.length > 0) await navigator.clipboard.writeText(lines.join('\n'));
+                  if (lines.length > 0) await copyText(lines.join('\n'));
                 }}
               >
                 复制全部
@@ -995,7 +1015,7 @@ export default function DetailPage() {
                         <pre className={styles.batchText}>{text}</pre>
                         <button
                           onClick={async () => {
-                            await navigator.clipboard.writeText(text);
+                            await copyText(text);
                           }}
                         >
                           复制
@@ -1012,7 +1032,13 @@ export default function DetailPage() {
 
       {templateDraft && (
         <div className={styles.modalOverlay} onClick={() => setTemplateDraft(null)}>
-          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+          <div
+            className={styles.modal}
+            role="dialog"
+            aria-modal="true"
+            aria-label="AI 转模板预览"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className={styles.modalHead}>
               <span>AI 转模板预览</span>
               <button className={styles.modalClose} onClick={() => setTemplateDraft(null)}>
