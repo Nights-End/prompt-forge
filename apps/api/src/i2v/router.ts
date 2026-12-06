@@ -109,10 +109,13 @@ export function createGenRouter(
       // 网络异常/5xx 才当 ComfyUI 暂时不可达,保持 pending 等 5s 重试。
       const status = (e as { status?: number }).status;
       const permanent = typeof status === 'number' && status >= 400 && status < 500;
-      jobRepo.update(job.id, {
-        status: permanent ? 'failed' : 'pending',
-        error: msg,
-      });
+      if (permanent) {
+        jobRepo.update(job.id, { status: 'failed', error: msg });
+      } else {
+        // Don't touch updatedAt here: it is the stale clock, and refreshing it
+        // on every retry would keep a permanently unreachable job alive forever.
+        jobRepo.setError(job.id, msg);
+      }
     } finally {
       inFlight.delete(job.id);
     }
@@ -123,6 +126,16 @@ export function createGenRouter(
     // any state write so cancelled never flips back to success/failed.
     if (jobRepo.getById(job.id)?.status === 'cancelled') return;
     if (!job.comfyPromptId) {
+      // Jobs that can never be submitted used to retry forever and hold a
+      // MAX_ACTIVE_JOBS slot. Give them the same grace period, measured from
+      // creation because they never got a successful updatedAt.
+      if (Date.now() - Date.parse(job.createdAt) > STALE_PENDING_MS) {
+        jobRepo.update(job.id, {
+          status: 'failed',
+          error: 'could not submit to ComfyUI (timed out)',
+        });
+        return;
+      }
       // Not yet submitted — submit now (covers both fresh jobs and jobs that
       // survived a restart without ever reaching ComfyUI).
       await submitJob(job);
@@ -224,11 +237,15 @@ export function createGenRouter(
       new Uint8Array(fs.readFileSync(src)),
       (asset.metadata?.mimeType as string | undefined) ?? guessMime(ext),
     );
-    const seed = BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000));
+    const storedSeed = (job.params as { seed?: unknown } | null)?.seed;
+    const seed =
+      typeof storedSeed === 'number' && Number.isSafeInteger(storedSeed) && storedSeed >= 0
+        ? storedSeed
+        : makeSeed();
     const graph = buildI2vGraph({
       image: uploaded.subfolder ? `${uploaded.subfolder}/${uploaded.name}` : uploaded.name,
       prompt: prompt.content,
-      seed: Number(seed % 2305843009213693951n), // < 2^53
+      seed,
       prefix: `forge-i2v/${job.id.slice(0, 8)}`,
     });
     const submitted = await comfy.submit(graph);
@@ -410,7 +427,13 @@ export function createGenRouter(
       return;
     }
 
-    const job = jobRepo.create({ promptId: prompt.id, sourceAssetId: asset.id });
+    // Persist the seed up front: a retry after a ComfyUI restart must reproduce
+    // the same frame/seed instead of silently generating a different video.
+    const job = jobRepo.create({
+      promptId: prompt.id,
+      sourceAssetId: asset.id,
+      params: { seed: makeSeed() },
+    });
     ensurePolling();
     // Kick the first poll immediately so submission errors surface fast.
     const fresh = jobRepo.getById(job.id);
@@ -452,13 +475,25 @@ export function createGenRouter(
     const num = (v: unknown): number | undefined =>
       typeof v === 'number' && Number.isFinite(v) ? v : undefined;
     const str = (v: unknown): string | undefined =>
-      typeof v === 'string' && v.trim() ? v.trim() : undefined;
+      typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : undefined;
+    // Bound every numeric input: these go straight into the ComfyUI graph, and
+    // width=1000000 or steps=1e9 would stall the GPU for everyone.
+    const intIn = (v: number | undefined, min: number, max: number, step = 1) => {
+      if (v === undefined) return undefined;
+      const clamped = Math.min(max, Math.max(min, v));
+      return Math.round(clamped / step) * step;
+    };
+    const floatIn = (v: number | undefined, min: number, max: number) =>
+      v === undefined ? undefined : Math.min(max, Math.max(min, v));
     const p: Record<string, unknown> = {};
-    if (num(raw.seed) !== undefined) p.seed = num(raw.seed);
+    const seedIn = intIn(num(raw.seed), 0, Number.MAX_SAFE_INTEGER);
+    if (seedIn !== undefined) p.seed = seedIn;
     if (str(raw.model) !== undefined) p.model = str(raw.model);
     if (str(raw.unetName) !== undefined) p.unetName = str(raw.unetName);
-    if (num(raw.steps) !== undefined) p.steps = num(raw.steps);
-    if (num(raw.cfg) !== undefined) p.cfg = num(raw.cfg);
+    const stepsIn = intIn(num(raw.steps), 1, 150);
+    if (stepsIn !== undefined) p.steps = stepsIn;
+    const cfgIn = floatIn(num(raw.cfg), 0, 30);
+    if (cfgIn !== undefined) p.cfg = cfgIn;
     const samplerRaw = str(raw.sampler);
     if (samplerRaw !== undefined) {
       // 'er_sde/beta' 这类拼接字段:拆开,scheduler 缺省时补上后半
@@ -467,30 +502,25 @@ export function createGenRouter(
       if (sm && str(raw.scheduler) === undefined) p.scheduler = sm[2];
     }
     if (str(raw.scheduler) !== undefined) p.scheduler = str(raw.scheduler);
-    if (num(raw.width) !== undefined) p.width = num(raw.width);
-    if (num(raw.height) !== undefined) p.height = num(raw.height);
+    const widthIn = intIn(num(raw.width), 64, 4096, 8);
+    if (widthIn !== undefined) p.width = widthIn;
+    const heightIn = intIn(num(raw.height), 64, 4096, 8);
+    if (heightIn !== undefined) p.height = heightIn;
 
     const same = content === prompt.content.trim();
-    let targetId = prompt.id;
-    if (!same) {
-      const created = repo.create({
-        title: `${prompt.title}（重生成）`,
-        content,
-        category: prompt.category,
-        tags: prompt.tags,
-        parameters: { ...p, remixOf: prompt.id },
-      });
-      targetId = created.id;
-    }
 
-    // Dedupe: an active t2i job for the target prompt → return it (200).
-    const active = jobRepo
-      .listActive()
-      .find((j) => j.kind === 't2i' && j.promptId === targetId);
-    if (active) {
-      ensurePolling();
-      res.status(200).json(toView(active));
-      return;
+    // Dedupe only applies when the target prompt already exists. Do it before
+    // creating a new row: a later 503 would otherwise leave a stray
+    // "(重生成)" prompt behind on every retry.
+    if (same) {
+      const active = jobRepo
+        .listActive()
+        .find((j) => j.kind === 't2i' && j.promptId === prompt.id);
+      if (active) {
+        ensurePolling();
+        res.status(200).json(toView(active));
+        return;
+      }
     }
     if (jobRepo.listActive().length >= MAX_ACTIVE_JOBS) {
       res.status(503).json({ error: `too many active jobs (max ${MAX_ACTIVE_JOBS})` });
@@ -499,6 +529,23 @@ export function createGenRouter(
     if (!(await comfy.ping())) {
       res.status(503).json({ error: 'ComfyUI 不可达(未运行?)' });
       return;
+    }
+
+    let targetId = prompt.id;
+    if (!same) {
+      try {
+        const created = repo.create({
+          title: `${prompt.title}（重生成）`,
+          content,
+          category: prompt.category,
+          tags: prompt.tags,
+          parameters: { ...p, remixOf: prompt.id },
+        });
+        targetId = created.id;
+      } catch {
+        res.status(500).json({ error: 'failed to create the regenerated prompt' });
+        return;
+      }
     }
 
     const jobParams: T2iParams = {
@@ -582,6 +629,11 @@ export function createGenRouter(
   });
 
   return router;
+}
+
+/** Random seed that survives JSON round-trips (bounded by MAX_SAFE_INTEGER). */
+function makeSeed(): number {
+  return Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
 }
 
 function normalizeExt(ext: string): string {

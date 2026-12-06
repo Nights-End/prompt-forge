@@ -403,6 +403,23 @@ test('慢提交跨过轮询周期也只提交一次(single-flight)', async () =>
   }
 }, 30_000);
 
+test('重生成时 ComfyUI 不可达不会留下孤立条目', async () => {
+  const { promptId } = await seedPromptWithImage();
+  comfy.reachable = false;
+  try {
+    const res = await json<{ error: string }>(
+      'POST',
+      `/api/gen/prompts/${promptId}/regenerate`,
+      { content: 'changed content', params: { width: 1_000_000, steps: 1e9 } },
+    );
+    expect(res.status).toBe(503);
+    const orphans = await json<{ id: string }[]>('GET', '/api/prompts?q=重生成');
+    expect(orphans.data).toHaveLength(0);
+  } finally {
+    comfy.reachable = true;
+  }
+});
+
 test('/gen/status 反映可达性与活跃任务数', async () => {
   const res = await json<{ comfyReachable: boolean; activeJobs: number }>('GET', '/api/gen/status');
   expect(res.status).toBe(200);

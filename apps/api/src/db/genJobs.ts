@@ -141,6 +141,15 @@ export class GenJobRepository {
     return this.getById(id);
   }
 
+  /**
+   * Record a transient error *without* touching updatedAt. updatedAt is the
+   * stale clock ("last time we knew ComfyUI accepted this job"); refreshing it
+   * on every 5s retry would keep a permanently broken job alive forever.
+   */
+  setError(id: string, error: string): void {
+    this.db.prepare('UPDATE gen_jobs SET error = ? WHERE id = ?').run(error, id);
+  }
+
   listByAsset(assetId: string): GenJob[] {
     const rows = this.db
       .prepare(
