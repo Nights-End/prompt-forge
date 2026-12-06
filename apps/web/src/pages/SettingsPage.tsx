@@ -352,7 +352,7 @@ export default function SettingsPage() {
     if (!comfyStats || comfyStats.files === 0) return;
     if (
       !confirm(
-        `彻底删除 ComfyUI output 中本项目生成的 ${comfyStats.files} 个文件（${formatBytes(comfyStats.bytes)}）？应用里的图片/视频不受影响。`,
+        `彻底删除本项目在 ComfyUI output 里生成的 ${comfyStats.files} 个文件（${formatBytes(comfyStats.bytes)}）？只删 forge-t2i / forge-i2v，其他目录不动。`,
       )
     ) {
       return;
@@ -720,8 +720,8 @@ export default function SettingsPage() {
       <h2 className={styles.sectionTitle}>ComfyUI 输出清理</h2>
       <p className={styles.sub}>
         ComfyUI 生成完会把文件写在自己的 output 目录，应用只是再下载一份到 uploads。
-        填上 output 目录后，生成成功会自动删掉 ComfyUI 里的那份；也可以在这里一次性清理
-        <code> forge-t2i / forge-i2v </code> 里已堆积的废图（不会碰其他目录）。
+        填上 output 目录后，生成成功会自动删掉 <code>forge-t2i / forge-i2v</code> 里的那份。
+        这里的清理按钮<b>只删这两个本项目目录</b>，其他目录（vault、图片、视频等）一律不碰。
       </p>
 
       <div className={styles.card}>
@@ -732,7 +732,7 @@ export default function SettingsPage() {
             value={comfyDir}
             onChange={(e) => setComfyDir(e.target.value)}
             disabled={comfySettings?.envOutputDir}
-            placeholder="E:\AI\ComfyUI-JZ-V7\ComfyUI\output"
+            placeholder="F:\AI\ComfyUI\output"
           />
           {comfySettings?.envOutputDir && (
             <span className={styles.muted}>由环境变量 COMFY_OUTPUT_DIR 指定</span>
@@ -750,7 +750,7 @@ export default function SettingsPage() {
 
         <p className={styles.hint}>
           {comfyStats && comfyStats.dir
-            ? `本项目在 ComfyUI output 里还有 ${comfyStats.files} 个文件，占用 ${formatBytes(comfyStats.bytes)}`
+            ? `本项目生成文件：${comfyStats.files} 个，占用 ${formatBytes(comfyStats.bytes)}`
             : '未配置 output 目录'}
         </p>
 
@@ -765,7 +765,7 @@ export default function SettingsPage() {
             onClick={handleCleanComfy}
             disabled={comfyBusy || !comfyStats || comfyStats.files === 0}
           >
-            {comfyBusy ? '清理中…' : '清理生成文件'}
+            {comfyBusy ? '清理中…' : '清理本项目生成文件'}
           </button>
         </div>
       </div>
