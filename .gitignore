@@ -24,6 +24,9 @@ apps/api/data/workshop.json
 # Local prompts config (default category)
 apps/api/data/prompts.json
 
+# Local vision model config (can contain an API key)
+apps/api/data/vision.json
+
 # /api/ext boundary config (origin allow-list + token hash; never commit)
 apps/api/data/ext.json
 

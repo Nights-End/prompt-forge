@@ -497,3 +497,24 @@ test('templatize parses model output into template + variables', async () => {
     (app.locals.db as { close: () => void }).close();
   }
 });
+
+test('同毫秒创建的条目按 id 次键排序,分页不重不漏', async () => {
+  // 直接写库,保证三条 createdAt 完全相同 —— 导入脚本的真实形态。
+  const raw = db as unknown as {
+    prepare: (sql: string) => { run: (...args: unknown[]) => void };
+  };
+  const now = new Date().toISOString();
+  const insert = raw.prepare(
+    `INSERT INTO prompts
+       (id, title, content, category, tags, variables, isFavorite, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (const id of ['tie-a', 'tie-b', 'tie-c']) {
+    insert.run(id, id, 'x', 'tie', '[]', '[]', 0, now, now);
+  }
+
+  const page1 = await json<{ id: string }[]>('GET', '/api/prompts?category=tie&limit=2');
+  const page2 = await json<{ id: string }[]>('GET', '/api/prompts?category=tie&limit=2&offset=2');
+  const ids = [...page1.data, ...page2.data].map((p) => p.id);
+  expect(ids).toEqual(['tie-c', 'tie-b', 'tie-a']);
+});

@@ -278,6 +278,14 @@ test('patch asset genParams updates metadata and preserves upload info', async (
   });
   expect(cleared.status).toBe(200);
   expect(cleared.data.metadata.genParams).toEqual({});
+
+  // A missing genParams must leave the stored value alone, not clear it.
+  await json('PATCH', `/api/prompts/${id}/assets/${asset.id}`, {
+    genParams: { model: 'SDXL' },
+  });
+  const noop = await json('PATCH', `/api/prompts/${id}/assets/${asset.id}`, {});
+  expect(noop.status).toBe(200);
+  expect(noop.data.metadata.genParams).toEqual({ model: 'SDXL' });
 });
 
 test('patch asset genParams rejects unknown asset, wrong prompt, and bad payload', async () => {

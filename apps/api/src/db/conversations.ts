@@ -75,9 +75,9 @@ export class ConversationRepository {
     this.db
       .prepare(
         `INSERT INTO conversations
-           (id, promptId, title, providerId, presetId, extraSystemPrompt, createdAt, updatedAt)
+           (id, promptId, title, providerId, presetId, extraSystemPrompt, enableSearch, createdAt, updatedAt)
          VALUES
-           (@id, @promptId, @title, @providerId, @presetId, @extraSystemPrompt, @createdAt, @updatedAt)`,
+           (@id, @promptId, @title, @providerId, @presetId, @extraSystemPrompt, @enableSearch, @createdAt, @updatedAt)`,
       )
       .run(row);
     return rowToConversation(row);

@@ -238,16 +238,25 @@ export function createPromptsRouter(
 
     const urls: string[] = [];
     let totalBytes = 0;
-    for (const asset of imageAssets.slice(0, TAG_IMAGE_LIMIT)) {
-      const filePath = storagePathToFs(uploadsDir, asset.storagePath);
-      if (!fs.existsSync(filePath)) continue;
-      const stat = fs.statSync(filePath);
-      if (stat.size > TAG_IMAGE_MAX_BYTES) continue;
-      if (totalBytes + stat.size > TAG_TOTAL_MAX_BYTES) continue;
-      totalBytes += stat.size;
-      const mime =
-        (asset.metadata?.mimeType as string | undefined) ?? 'image/jpeg';
-      urls.push(`data:${mime};base64,${fs.readFileSync(filePath).toString('base64')}`);
+    // Reading files can race a concurrent delete or hit a Windows lock. This is
+    // an async handler, so an uncaught throw here would become an unhandled
+    // rejection and take the process down (Express 4 does not catch those).
+    try {
+      for (const asset of imageAssets.slice(0, TAG_IMAGE_LIMIT)) {
+        const filePath = storagePathToFs(uploadsDir, asset.storagePath);
+        if (!fs.existsSync(filePath)) continue;
+        const stat = fs.statSync(filePath);
+        if (stat.size > TAG_IMAGE_MAX_BYTES) continue;
+        if (totalBytes + stat.size > TAG_TOTAL_MAX_BYTES) continue;
+        totalBytes += stat.size;
+        const mime =
+          (asset.metadata?.mimeType as string | undefined) ?? 'image/jpeg';
+        urls.push(`data:${mime};base64,${fs.readFileSync(filePath).toString('base64')}`);
+      }
+    } catch (e) {
+      console.error('[generate-tags] failed to read image assets:', e);
+      res.status(500).json({ error: 'failed to read image assets' });
+      return;
     }
     if (urls.length === 0) {
       res.status(400).json({
@@ -388,6 +397,18 @@ export function createPromptsRouter(
       assets: [asset],
       reason: 'asset',
     });
+    // If the file was there but rename failed (locked/EPERM), keep the row:
+    // deleting it would strand the file in uploads/ with nothing pointing at it.
+    let fileStillThere = false;
+    try {
+      fileStillThere = fs.existsSync(storagePathToFs(uploadsDir, asset.storagePath));
+    } catch {
+      // invalid storage path -> nothing on disk to preserve
+    }
+    if (fileStillThere) {
+      res.status(500).json({ error: 'failed to move asset file to trash' });
+      return;
+    }
     assetRepo.delete(asset.id);
     removeEmptyPromptDir(uploadsDir, asset.promptId);
     res.status(204).end();
@@ -400,10 +421,13 @@ export function createPromptsRouter(
       return;
     }
     const raw = (req.body as { genParams?: unknown } | undefined)?.genParams;
-    if (
-      raw !== undefined &&
-      (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    ) {
+    if (raw === undefined) {
+      // Nothing to change. Calling sanitize(undefined) would return {} and
+      // silently wipe the stored parameters instead.
+      res.json(asset);
+      return;
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       res.status(400).json({ error: 'genParams must be an object' });
       return;
     }

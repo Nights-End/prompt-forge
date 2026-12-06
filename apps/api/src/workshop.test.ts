@@ -979,6 +979,14 @@ test('enableSearch toggle is persisted via PUT', async () => {
   expect(off.data.enableSearch).toBe(false);
 });
 
+test('enableSearch 在创建时即落库,而不是只回显', async () => {
+  const { data: conv } = await createConversation({ enableSearch: true });
+  expect(conv.enableSearch).toBe(true);
+
+  const got = await request('GET', `${base}/api/workshop/conversations/${conv.id}`);
+  expect(got.data.enableSearch).toBe(true);
+});
+
 test('chat request includes tools when enableSearch=true', async () => {
   configureLocal();
   const { data: conv } = await createConversation({ providerId: 'local' });

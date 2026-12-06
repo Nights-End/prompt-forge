@@ -122,7 +122,9 @@ export class PromptRepository {
     }
 
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    let sql = `SELECT * FROM prompts ${where} ORDER BY createdAt DESC`;
+    // `id` is the tie-breaker: bulk imports can share the same millisecond
+    // `createdAt`, and without a total order LIMIT/OFFSET pages overlap or skip.
+    let sql = `SELECT * FROM prompts ${where} ORDER BY createdAt DESC, id DESC`;
     if (opts.limit !== undefined) {
       sql += ' LIMIT ? OFFSET ?';
       params.push(opts.limit, opts.offset ?? 0);
