@@ -518,3 +518,39 @@ test('同毫秒创建的条目按 id 次键排序,分页不重不漏', async () 
   const ids = [...page1.data, ...page2.data].map((p) => p.id);
   expect(ids).toEqual(['tie-c', 'tie-b', 'tie-a']);
 });
+
+test('搜索把 % 和 _ 当字面量', async () => {
+  await json('POST', '/api/prompts', {
+    title: '100% cotton',
+    content: 'alpha_beta',
+    category: 'literal',
+  });
+
+  const pct = await json<{ title: string }[]>('GET', '/api/prompts?q=100%25');
+  expect(pct.data.map((p) => p.title)).toContain('100% cotton');
+
+  const exact = await json<{ content: string }[]>('GET', '/api/prompts?q=alpha_beta');
+  expect(exact.data).toHaveLength(1);
+
+  // `_` must not act as "any single character".
+  const anyChar = await json<{ title: string; content: string; description?: string }[]>(
+    'GET',
+    '/api/prompts?q=_',
+  );
+  expect(
+    anyChar.data.every((p) =>
+      `${p.title}${p.content}${p.description ?? ''}`.includes('_'),
+    ),
+  ).toBe(true);
+});
+
+test('坏 JSON 返回 400,不泄露内部错误', async () => {
+  const res = await fetch(`${base}/api/prompts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{not json',
+  });
+  expect(res.status).toBe(400);
+  const data = (await res.json()) as { error: string };
+  expect(data.error.toLowerCase()).not.toContain('sqlite');
+});

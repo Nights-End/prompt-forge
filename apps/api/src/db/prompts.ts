@@ -86,6 +86,11 @@ export interface ListOptions {
   offset?: number;
 }
 
+/** Escape LIKE metacharacters so users can search for `%`, `_` and `\` literally. */
+function likeLiteral(value: string): string {
+  return value.replace(/[\\%_]/g, (m) => `\\${m}`);
+}
+
 export class PromptRepository {
   constructor(private db: Database.Database) {}
 
@@ -100,8 +105,10 @@ export class PromptRepository {
     const params: unknown[] = [];
 
     if (opts.q) {
-      clauses.push('(title LIKE ? OR content LIKE ? OR description LIKE ?)');
-      const like = `%${opts.q}%`;
+      clauses.push(
+        "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')",
+      );
+      const like = `%${likeLiteral(opts.q)}%`;
       params.push(like, like, like);
     }
     if (opts.category) {
@@ -109,8 +116,8 @@ export class PromptRepository {
       params.push(opts.category);
     }
     if (opts.tag) {
-      clauses.push('tags LIKE ?');
-      params.push(`%"${opts.tag}"%`);
+      clauses.push("tags LIKE ? ESCAPE '\\'");
+      params.push(`%"${likeLiteral(opts.tag)}"%`);
     }
     if (opts.favorite !== undefined) {
       clauses.push('isFavorite = ?');

@@ -84,17 +84,35 @@ export function createApp(deps: { fetchImpl?: typeof fetch } = {}) {
     res.status(404).json({ error: 'not found' });
   });
 
-  // Multer/JSON parse errors -> JSON instead of HTML
+  // Body-parser / multer errors -> JSON. 5xx details (paths, SQL, stack) stay
+  // in the server log; only 4xx validation messages are echoed to the client.
   app.use(
     (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
       if (res.headersSent) {
         next(err);
         return;
       }
-      const status =
-        err instanceof Error && err.name === 'MulterError' ? 400 : 500;
+      const raw = err as {
+        status?: unknown;
+        statusCode?: unknown;
+        name?: unknown;
+        message?: unknown;
+      };
+      const candidate =
+        typeof raw.status === 'number'
+          ? raw.status
+          : typeof raw.statusCode === 'number'
+            ? raw.statusCode
+            : undefined;
+      let status = raw.name === 'MulterError' ? 400 : (candidate ?? 500);
+      if (!Number.isInteger(status) || status < 400 || status > 599) status = 500;
+      if (status >= 500) {
+        console.error('[api] unhandled error:', err);
+        res.status(500).json({ error: 'internal error' });
+        return;
+      }
       res.status(status).json({
-        error: err instanceof Error ? err.message : 'internal error',
+        error: typeof raw.message === 'string' ? raw.message : 'request failed',
       });
     },
   );
