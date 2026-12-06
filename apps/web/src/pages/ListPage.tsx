@@ -62,6 +62,11 @@ export default function ListPage() {
   const scrollYRef = useRef(saved?.scrollY ?? 0);
   const scrollRestoreScheduled = useRef(false);
   const lastFiltersKey = useRef<string | null>(null);
+  // 只让最新一次加载写状态:搜索每键一次、筛选又会重载,慢响应不能覆盖新结果。
+  const loadSeqRef = useRef(0);
+  const filtersKeyRef = useRef('');
+  const filtersKey = `${q}\u0000${category}\u0000${favorite}`;
+  filtersKeyRef.current = filtersKey;
   // 卸载时保存的是"最新"状态,而不是某个 effect 创建时的旧闭包。
   const stateRef = useRef<Omit<SavedListState, 'scrollY'>>({
     q,
@@ -90,6 +95,7 @@ export default function ListPage() {
   }, []);
 
   const load = useCallback(async (quiet = false) => {
+    const seq = ++loadSeqRef.current;
     if (!quiet) setLoading(true);
     setError('');
     const limit = quiet ? Math.max(PAGE_SIZE, loadedCount.current) : PAGE_SIZE;
@@ -103,23 +109,27 @@ export default function ListPage() {
         }),
         api.getCategories(),
       ]);
+      if (seq !== loadSeqRef.current) return;
       loadedCount.current = list.length;
       setPrompts(list);
       setCategories(cats);
       setHasMore(list.length >= limit);
       if (list.length > 0) {
         try {
-          setAssetMap(await api.listAssetsByPrompts(list.map((p) => p.id)));
+          const assets = await api.listAssetsByPrompts(list.map((p) => p.id));
+          if (seq !== loadSeqRef.current) return;
+          setAssetMap(assets);
         } catch {
-          setAssetMap({});
+          if (seq === loadSeqRef.current) setAssetMap({});
         }
       } else {
         setAssetMap({});
       }
     } catch (e) {
+      if (seq !== loadSeqRef.current) return;
       setError(e instanceof Error ? e.message : '加载提示词失败');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
       // 静默刷新结束后再兜底恢复一次:首次挂载的 rAF 可能早于本次渲染。
       if (quiet) restoreScroll();
     }
@@ -127,6 +137,7 @@ export default function ListPage() {
 
   const loadMore = useCallback(async () => {
     if (loadingMore) return;
+    const key = filtersKeyRef.current;
     setLoadingMore(true);
     setError('');
     try {
@@ -137,6 +148,7 @@ export default function ListPage() {
         limit: PAGE_SIZE,
         offset: prompts.length,
       });
+      if (filtersKeyRef.current !== key) return;
       setPrompts((prev) => {
         const next = [...prev, ...list];
         loadedCount.current = next.length;
@@ -146,12 +158,14 @@ export default function ListPage() {
       if (list.length > 0) {
         try {
           const more = await api.listAssetsByPrompts(list.map((p) => p.id));
+          if (filtersKeyRef.current !== key) return;
           setAssetMap((prev) => ({ ...prev, ...more }));
         } catch {
           // asset thumbs are best-effort
         }
       }
     } catch (e) {
+      if (filtersKeyRef.current !== key) return;
       setError(e instanceof Error ? e.message : '加载更多失败');
     } finally {
       setLoadingMore(false);
@@ -161,12 +175,17 @@ export default function ListPage() {
   useEffect(() => {
     // 同一组筛选条件只加载一次:StrictMode 会在挂载后重跑 effect,第二次若
     // 走非 quiet 加载,loading 骨架会盖住刚恢复的列表并破坏滚动位置。
-    const key = `${q}\u0000${category}\u0000${favorite}`;
-    if (lastFiltersKey.current === key) return;
+    if (lastFiltersKey.current === filtersKey) return;
     const firstRun = lastFiltersKey.current === null;
-    lastFiltersKey.current = key;
-    load(firstRun && !!saved);
-  }, [load, q, category, favorite, saved]);
+    lastFiltersKey.current = filtersKey;
+    if (firstRun) {
+      load(!!saved);
+      return;
+    }
+    // 输入框每键触发一次;等用户停手再请求,避免请求风暴和乱序覆盖。
+    const timer = window.setTimeout(() => load(false), 250);
+    return () => window.clearTimeout(timer);
+  }, [load, filtersKey, saved]);
 
   useEffect(() => {
     const el = sentinelRef.current;
