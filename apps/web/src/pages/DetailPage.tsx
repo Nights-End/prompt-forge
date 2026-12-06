@@ -75,18 +75,19 @@ function AssetThumb({
     .filter(Boolean)
     .join(' ');
   return (
-    <div
-      className={cardCls}
-      draggable
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        onDrop();
-      }}
-      title="拖动调整顺序"
-    >
+    <>
+      <div
+        className={cardCls}
+        draggable
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          onDrop();
+        }}
+        title="拖动调整顺序"
+      >
       {asset.kind === 'image' ? (
         <a href={url} target="_blank" rel="noreferrer" className={styles.assetLink} draggable={false}>
           <img className={styles.assetImg} src={url} alt={asset.fileName} draggable={false} />
@@ -156,6 +157,7 @@ function AssetThumb({
           视频失败:{i2vJob.error ?? '未知错误'}
         </div>
       )}
+      </div>
       {Object.keys(genParams).length > 0 && paramsOpen && (
         <div className={styles.modalOverlay} onClick={() => setParamsOpen(false)}>
           <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
@@ -166,14 +168,12 @@ function AssetThumb({
               </button>
             </div>
             <div className={styles.paramGrid}>
-              {Object.entries(genParams)
-                .filter(([, v]) => v)
-                .map(([key, value]) => (
-                  <div key={key} className={styles.paramItem}>
-                    <span className={styles.paramKey}>{key}</span>
-                    <span className={styles.paramValue}>{String(value)}</span>
-                  </div>
-                ))}
+              {displayParamEntries(Object.entries(genParams)).map(([key, value]) => (
+                <div key={key} className={styles.paramItem}>
+                  <span className={styles.paramKey}>{key}</span>
+                  <span className={styles.paramValue}>{value}</span>
+                </div>
+              ))}
             </div>
             <div className={styles.modalActions}>
               <button
@@ -192,7 +192,7 @@ function AssetThumb({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -217,6 +217,22 @@ function VideoCard({ asset, onDelete }: { asset: Asset; onDelete: () => void }) 
       </div>
     </div>
   );
+}
+
+/** 参数展示口径:滤空值;'er_sde/beta' 这类拼接 sampler 拆成两行。 */
+function displayParamEntries(entries: [string, unknown][]): [string, string][] {
+  const out: [string, string][] = [];
+  for (const [k, v] of entries) {
+    if (v === null || v === undefined || v === '') continue;
+    if (k === 'sampler' && typeof v === 'string' && v.includes('/')) {
+      const [s, sch] = v.split('/');
+      if (s) out.push(['sampler', s]);
+      if (sch) out.push(['scheduler', sch]);
+    } else {
+      out.push([k, String(v)]);
+    }
+  }
+  return out;
 }
 
 /** 从条目 parameters 容错取重生成预填值(酒馆线平铺 / C站 source 嵌套两口径)。 */
@@ -868,14 +884,14 @@ export default function DetailPage() {
             <div className={styles.batchError}>生成已取消</div>
           )}
           <div className={styles.paramGrid}>
-            {Object.entries(prompt.parameters)
-              .filter(([key, v]) => key !== 'remixOf' && v)
-              .map(([key, value]) => (
-                <div key={key} className={styles.paramItem}>
-                  <span className={styles.paramKey}>{key}</span>
-                  <span className={styles.paramValue}>{value || '—'}</span>
-                </div>
-              ))}
+            {displayParamEntries(
+              Object.entries(prompt.parameters).filter(([key]) => key !== 'remixOf'),
+            ).map(([key, value]) => (
+              <div key={key} className={styles.paramItem}>
+                <span className={styles.paramKey}>{key}</span>
+                <span className={styles.paramValue}>{value}</span>
+              </div>
+            ))}
           </div>
         </section>
       )}
