@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { api } from '../api/client';
 import { Asset, Prompt } from '@prompt-forge/shared';
 import { Link, useNavigate } from 'react-router-dom';
@@ -6,6 +6,9 @@ import styles from './ListPage.module.css';
 
 const LIST_STATE_KEY = 'prompt-forge:list-state';
 const PAGE_SIZE = 50;
+// 恢复滚动位置时最多重试的帧数:首次渲染后列表可能还在布局(缩略图/字体),
+// 单次 scrollTo 可能被当时更矮的文档高度截断。
+const SCROLL_RESTORE_MAX_FRAMES = 30;
 
 interface SavedListState {
   q: string;
@@ -50,22 +53,60 @@ export default function ListPage() {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
 
+  // 已加载条数:静默刷新时按当前数量取回。如果只请求第一页,从详情返回后
+  // 列表会被截断、文档变矮,浏览器就会把滚动位置夹到顶部。
+  const loadedCount = useRef(saved?.prompts.length ?? 0);
+  const restoredScrollY = useRef(saved?.scrollY ?? 0);
+  // 滚动过程中持续记录。导航离开时 DOM 已经换成详情页,直接读 window.scrollY
+  // 会被浏览器按更矮的新文档夹成 0,而夹紧后的 scroll 事件是在保存之后才派发。
+  const scrollYRef = useRef(saved?.scrollY ?? 0);
+  const scrollRestoreScheduled = useRef(false);
+  const lastFiltersKey = useRef<string | null>(null);
+  // 卸载时保存的是"最新"状态,而不是某个 effect 创建时的旧闭包。
+  const stateRef = useRef<Omit<SavedListState, 'scrollY'>>({
+    q,
+    category,
+    favorite,
+    prompts,
+    assetMap,
+    hasMore,
+  });
+  stateRef.current = { q, category, favorite, prompts, assetMap, hasMore };
+
+  const restoreScroll = useCallback(() => {
+    if (scrollRestoreScheduled.current) return;
+    scrollRestoreScheduled.current = true;
+    const target = restoredScrollY.current;
+    if (target <= 0) return;
+    let frames = 0;
+    const step = () => {
+      window.scrollTo(0, target);
+      if (Math.abs(window.scrollY - target) <= 2) return;
+      // 目标超过当前文档高度时浏览器会夹住;重试几帧等列表布局完成。
+      if (++frames >= SCROLL_RESTORE_MAX_FRAMES) return;
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }, []);
+
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
     setError('');
+    const limit = quiet ? Math.max(PAGE_SIZE, loadedCount.current) : PAGE_SIZE;
     try {
       const [list, cats] = await Promise.all([
         api.listPrompts({
           q: q || undefined,
           category: category || undefined,
           favorite: favorite || undefined,
-          limit: PAGE_SIZE,
+          limit,
         }),
         api.getCategories(),
       ]);
+      loadedCount.current = list.length;
       setPrompts(list);
       setCategories(cats);
-      setHasMore(list.length >= PAGE_SIZE);
+      setHasMore(list.length >= limit);
       if (list.length > 0) {
         try {
           setAssetMap(await api.listAssetsByPrompts(list.map((p) => p.id)));
@@ -79,8 +120,10 @@ export default function ListPage() {
       setError(e instanceof Error ? e.message : '加载提示词失败');
     } finally {
       setLoading(false);
+      // 静默刷新结束后再兜底恢复一次:首次挂载的 rAF 可能早于本次渲染。
+      if (quiet) restoreScroll();
     }
-  }, [q, category, favorite]);
+  }, [q, category, favorite, restoreScroll]);
 
   const loadMore = useCallback(async () => {
     if (loadingMore) return;
@@ -94,7 +137,11 @@ export default function ListPage() {
         limit: PAGE_SIZE,
         offset: prompts.length,
       });
-      setPrompts((prev) => [...prev, ...list]);
+      setPrompts((prev) => {
+        const next = [...prev, ...list];
+        loadedCount.current = next.length;
+        return next;
+      });
       setHasMore(list.length >= PAGE_SIZE);
       if (list.length > 0) {
         try {
@@ -111,16 +158,15 @@ export default function ListPage() {
     }
   }, [q, category, favorite, prompts.length, loadingMore]);
 
-  const restored = useRef<boolean>(!!saved);
-
   useEffect(() => {
-    if (restored.current) {
-      restored.current = false;
-      load(true);
-      return;
-    }
-    load();
-  }, [load]);
+    // 同一组筛选条件只加载一次:StrictMode 会在挂载后重跑 effect,第二次若
+    // 走非 quiet 加载,loading 骨架会盖住刚恢复的列表并破坏滚动位置。
+    const key = `${q}\u0000${category}\u0000${favorite}`;
+    if (lastFiltersKey.current === key) return;
+    const firstRun = lastFiltersKey.current === null;
+    lastFiltersKey.current = key;
+    load(firstRun && !!saved);
+  }, [load, q, category, favorite, saved]);
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -135,33 +181,43 @@ export default function ListPage() {
     return () => observer.disconnect();
   }, [hasMore, loading, loadingMore, loadMore]);
 
-  useEffect(() => {
-    if (saved && saved.scrollY > 0) {
-      const y = saved.scrollY;
-      requestAnimationFrame(() => window.scrollTo(0, y));
-    }
-  }, [saved]);
+  // 用缓存数据渲染后立即恢复一次;load(true) 结束时还会兜底一次。
+  useLayoutEffect(() => {
+    restoreScroll();
+  }, [restoreScroll]);
 
   useEffect(() => {
-    return () => {
-      try {
-        sessionStorage.setItem(
-          LIST_STATE_KEY,
-          JSON.stringify({
-            q,
-            category,
-            favorite,
-            prompts,
-            assetMap,
-            hasMore,
-            scrollY: window.scrollY,
-          } satisfies SavedListState),
-        );
-      } catch {
-        // sessionStorage may be full; state preservation is best-effort
-      }
+    const onScroll = () => {
+      scrollYRef.current = window.scrollY;
     };
-  }, [q, category, favorite, prompts, assetMap, hasMore]);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const saveState = useCallback(() => {
+    try {
+      sessionStorage.setItem(
+        LIST_STATE_KEY,
+        JSON.stringify({
+          ...stateRef.current,
+          scrollY: scrollYRef.current,
+        } satisfies SavedListState),
+      );
+    } catch {
+      // sessionStorage may be full; state preservation is best-effort
+    }
+  }, []);
+
+  // layout cleanup 在提交阶段同步执行,保证先于夹紧后的 scroll 事件写入。
+  useLayoutEffect(() => {
+    return () => saveState();
+  }, [saveState]);
+
+  useEffect(() => {
+    // 刷新/关闭标签页不会走组件卸载。
+    window.addEventListener('pagehide', saveState);
+    return () => window.removeEventListener('pagehide', saveState);
+  }, [saveState]);
 
   useEffect(() => {
     if (saved) {
