@@ -85,7 +85,7 @@ export function createGenRouter(
     }
   }
 
-  async advance(job: GenJob) {
+  async function advance(job: GenJob) {
     if (!job.comfyPromptId) {
       // Not yet submitted — submit now (covers both fresh jobs and jobs that
       // survived a restart without ever reaching ComfyUI).
