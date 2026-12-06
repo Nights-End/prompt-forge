@@ -157,21 +157,26 @@ function AssetThumb({
         </div>
       )}
       {Object.keys(genParams).length > 0 && paramsOpen && (
-        <div className={styles.assetParams}>
-            <div className={styles.assetParamsBody}>
-              <div className={styles.assetParamsList}>
-                {Object.entries(genParams)
-                  .filter(([, v]) => v)
-                  .map(([key, value]) => (
-                    <div key={key} className={styles.assetParamsItem}>
-                      <span className={styles.assetParamsKey}>{key}</span>
-                      <span className={styles.assetParamsValue}>{value}</span>
-                    </div>
-                  ))}
-              </div>
+        <div className={styles.modalOverlay} onClick={() => setParamsOpen(false)}>
+          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.modalHead}>
+              <span>生成参数</span>
+              <button className={styles.modalClose} onClick={() => setParamsOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className={styles.paramGrid}>
+              {Object.entries(genParams)
+                .filter(([, v]) => v)
+                .map(([key, value]) => (
+                  <div key={key} className={styles.paramItem}>
+                    <span className={styles.paramKey}>{key}</span>
+                    <span className={styles.paramValue}>{String(value)}</span>
+                  </div>
+                ))}
+            </div>
+            <div className={styles.modalActions}>
               <button
-                type="button"
-                className={styles.assetParamsCopy}
                 onClick={async () => {
                   const lines = Object.entries(genParams)
                     .filter(([, v]) => v)
@@ -184,6 +189,7 @@ function AssetThumb({
                 {copied ? '已复制 ✓' : '复制全部'}
               </button>
             </div>
+          </div>
         </div>
       )}
     </div>
