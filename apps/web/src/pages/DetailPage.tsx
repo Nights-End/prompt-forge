@@ -862,12 +862,14 @@ export default function DetailPage() {
             <div className={styles.batchError}>生成已取消</div>
           )}
           <div className={styles.paramGrid}>
-            {Object.entries(prompt.parameters).map(([key, value]) => (
-              <div key={key} className={styles.paramItem}>
-                <span className={styles.paramKey}>{key}</span>
-                <span className={styles.paramValue}>{value || '—'}</span>
-              </div>
-            ))}
+            {Object.entries(prompt.parameters)
+              .filter(([key, v]) => key !== 'remixOf' && v)
+              .map(([key, value]) => (
+                <div key={key} className={styles.paramItem}>
+                  <span className={styles.paramKey}>{key}</span>
+                  <span className={styles.paramValue}>{value || '—'}</span>
+                </div>
+              ))}
           </div>
         </section>
       )}

@@ -215,14 +215,18 @@ test('t2i 全链路:提交 → 轮询 → png 回收入库为 image 资产,挂�
   expect(done).not.toBeNull();
   expect(done?.outputAssetId).toBeTruthy();
 
-  // image 资产挂原条目,metadata.genParams 带采样参数
+  // image 资产挂原条目,metadata.genParams 是展示口径(无 content,键名对齐酒馆线)
   const assets = await json<{ id: string; kind: string; metadata?: Record<string, unknown> }[]>(
     'GET',
     `/api/prompts/${promptId}/assets`,
   );
   const img = assets.data.find((a) => a.id === done?.outputAssetId);
   expect(img?.kind).toBe('image');
-  expect(img?.metadata?.genParams).toMatchObject({ seed: 12345, steps: 6 });
+  const gp = (img?.metadata?.genParams ?? {}) as Record<string, unknown>;
+  expect(gp).toMatchObject({ seed: '12345', steps: '6', model: 'Krea2\\Other.safetensors' });
+  expect('content' in gp).toBe(false);
+  expect('unetName' in gp).toBe(false);
+  expect('samplerName' in gp).toBe(false);
   // 文件真实落盘(1x1 png)
   const fileRes = await fetch(`${forgeBase}/api/assets/${done?.outputAssetId}/file`);
   expect(fileRes.status).toBe(200);

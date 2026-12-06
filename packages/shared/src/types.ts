@@ -74,7 +74,11 @@ export function getAssetGenParams(asset: Asset): PromptParameters {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: PromptParameters = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    // content 是任务还原用的正文,不是给人看的生成参数(几百字挤窄栏=灾难);
+    // 数字(seed/steps/cfg/宽高)也是正经参数,一并收进展示。
+    if (key === 'content' || key === 'remixOf') continue;
     if (typeof value === 'string') out[key] = value;
+    else if (typeof value === 'number' && Number.isFinite(value)) out[key] = String(value);
   }
   return out;
 }

@@ -245,6 +245,16 @@ export function createGenRouter(
     if (stat.size !== bytes.byteLength) {
       throw new Error(`short write: ${stat.size} of ${bytes.byteLength} bytes`);
     }
+    // 展示口径:滤掉 content(任务还原用,不是生成参数),键名对齐酒馆线
+    // (unetName→model, samplerName→sampler),数字转字符串。
+    const display: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(job.params ?? {})) {
+      if (v === null || v === undefined) continue;
+      const key =
+        k === 'unetName' ? 'model' : k === 'samplerName' ? 'sampler' : k === 'content' ? '' : k;
+      if (key === '') continue;
+      display[key] = typeof v === 'number' ? String(v) : v;
+    }
     return assetRepo.create({
       promptId: job.promptId,
       kind: 'image',
@@ -253,7 +263,7 @@ export function createGenRouter(
       metadata: {
         size: stat.size,
         mimeType: isJpg ? 'image/jpeg' : 'image/png',
-        genParams: job.params,
+        genParams: display,
       },
     });
   }
