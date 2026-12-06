@@ -145,6 +145,10 @@ const MIGRATIONS: string[] = [
     ALTER TABLE gen_jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'i2v';
     ALTER TABLE gen_jobs ADD COLUMN params TEXT;
   `,
+  // v13: drop the unused `isDefault` column. The "set default prompt" feature
+  // was removed; nothing has read or written this column since, so keeping it
+  // would only make schema dumps misleading.
+  `ALTER TABLE prompts DROP COLUMN isDefault;`,
 ];
 
 function migrate(db: Database.Database): void {

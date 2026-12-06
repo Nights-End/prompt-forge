@@ -123,3 +123,11 @@ test('text prompts are never migrated', () => {
   expect(prompt.parameters).not.toBe('{}');
   db.close();
 });
+
+test('schema 到 v13,废弃的 isDefault 列已删除', () => {
+  const db = setupDb();
+  expect(db.pragma('user_version', { simple: true })).toBe(13);
+  const columns = db.prepare('PRAGMA table_info(prompts)').all() as { name: string }[];
+  expect(columns.some((c) => c.name === 'isDefault')).toBe(false);
+  db.close();
+});

@@ -20,7 +20,7 @@ Web 应用：**提示词管理 + 文生图提示词工作台 + 本地生成管�
 |----|------|
 | 前端 | React 18 + Vite 6 + TypeScript，CSS Modules，react-router 7 |
 | 后端 | Node.js 20+ + Express 4 + TypeScript（ESM） |
-| 数据库 | SQLite（better-sqlite3），迁移 `PRAGMA user_version`（**v1~v12**；v8 为 data-only：genParams→assets） |
+| 数据库 | SQLite（better-sqlite3），迁移 `PRAGMA user_version`（**v1~v13**；v8 为 data-only：genParams→assets；v13 删除废弃 isDefault） |
 | 生成 | 本地 ComfyUI HTTP API（t2i / i2v） |
 | 共享包 | `packages/shared`（类型 + 预设 + SSE 解析 + 模板渲染） |
 | 包管理 | **pnpm 10**（勿用 npm 混装；`pnpm.onlyBuiltDependencies: ["better-sqlite3"]`） |
@@ -46,7 +46,7 @@ node tools/import-st-prompts.mjs # 导入酒馆提示词清单（--dry 只统计
 apps/api/src/
   index.ts             # 监听宿主/端口（默认 127.0.0.1:3200）
   app.ts               # 路由注册；json limit 20mb；全局 nosniff
-  db/index.ts          # 迁移 v1~v12
+  db/index.ts          # 迁移 v1~v13
   db/prompts.ts        # 提示词仓库（排序: createdAt DESC, id DESC）
   db/assets.ts         # 资产仓库
   db/conversations.ts  # 会话 + 消息

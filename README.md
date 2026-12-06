@@ -17,7 +17,7 @@
 |----|------|
 | 前端 | React 18 + Vite + TypeScript，CSS Modules |
 | 后端 | Node.js 20+ + Express 4 + TypeScript（ESM） |
-| 数据库 | SQLite（better-sqlite3），`PRAGMA user_version` 迁移 v1~v12 |
+| 数据库 | SQLite（better-sqlite3），`PRAGMA user_version` 迁移 v1~v13 |
 | 生成 | 本地 ComfyUI（HTTP API） |
 | 共享 | `packages/shared`（类型 + SSE 解析 + 渲染 + 预设） |
 | 部署 | Docker + docker-compose |
