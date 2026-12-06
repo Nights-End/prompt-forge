@@ -41,5 +41,5 @@ WORKDIR /app/apps/api
 # Persist SQLite data via a volume
 VOLUME ["/app/apps/api/data"]
 
-EXPOSE 3000
+EXPOSE 3200
 CMD ["node", "dist/index.js"]

@@ -6,12 +6,27 @@ services:
     restart: unless-stopped
     environment:
       PORT: 3200
+      # The container must listen on all interfaces: nginx reaches it over the
+      # Docker network, while the process defaults to 127.0.0.1 for local runs.
+      FORGE_HOST: 0.0.0.0
       # Optional cloud API key, injected at runtime. Never baked into images.
       PF_LLM_API_KEY: ${PF_LLM_API_KEY:-}
     # SQLite data, uploads/, and provider config persisted in a named volume
     volumes:
       - api-data:/app/apps/api/data
     # not exposed to the host; web proxies /api to it over the Docker network
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3200/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
 
   web:
     build:
@@ -21,7 +36,8 @@ services:
     ports:
       - "8080:80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
   # Optional Ollama service. Start with:
   #   docker compose --profile ollama up -d
