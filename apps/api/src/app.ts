@@ -7,6 +7,7 @@ import { ConversationRepository } from './db/conversations.js';
 import { createPromptsRouter } from './routes/prompts.js';
 import { createMetaRouter, createExportRouter, createImportRouter } from './routes/meta.js';
 import { createAssetsRouter } from './routes/assets.js';
+import { createTrashRouter } from './routes/trash.js';
 import { createSettingsRouter } from './routes/settings.js';
 import { createLlmRouter } from './routes/llm.js';
 import { createWorkshopRouter } from './routes/workshop.js';
@@ -56,6 +57,7 @@ export function createApp(deps: { fetchImpl?: typeof fetch } = {}) {
   app.use('/api/export', createExportRouter(repo, assetRepo, uploadsDir));
   app.use('/api/import', createImportRouter(repo, assetRepo, uploadsDir));
   app.use('/api/assets', createAssetsRouter(assetRepo, uploadsDir));
+  app.use('/api/trash', createTrashRouter(uploadsDir));
   app.use('/api/settings', createSettingsRouter());
   app.use('/api/llm', createLlmRouter());
   app.use('/api/workshop', createWorkshopRouter(conversationRepo, { workshopConfig: loadWorkshopConfig() }));

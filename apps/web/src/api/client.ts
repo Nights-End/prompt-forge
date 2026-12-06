@@ -10,6 +10,11 @@ import type {
   PromptParameters,
   ListPromptQuery,
   RenderResult,
+  TrashStats,
+  EmptyTrashResult,
+  ComfyOutputSettings,
+  ComfyOutputStats,
+  CleanComfyOutputResult,
 } from '@prompt-forge/shared';
 import { parseSseStream } from '@prompt-forge/shared';
 import type {
@@ -256,6 +261,17 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+  getTrashStats: () => request<TrashStats>('/trash'),
+  emptyTrash: () => request<EmptyTrashResult>('/trash', { method: 'DELETE' }),
+  getComfySettings: () => request<ComfyOutputSettings>('/settings/comfy'),
+  saveComfySettings: (patch: { outputDir?: string; deleteAfterCopy?: boolean }) =>
+    request<ComfyOutputSettings>('/settings/comfy', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  getComfyOutputStats: () => request<ComfyOutputStats>('/gen/output'),
+  cleanComfyOutput: () =>
+    request<CleanComfyOutputResult>('/gen/output', { method: 'DELETE' }),
   createConversation: (input: CreateConversationInput) =>
     request<Conversation>('/workshop/conversations', {
       method: 'POST',

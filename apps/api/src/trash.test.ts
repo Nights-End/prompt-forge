@@ -174,3 +174,34 @@ test('TRASH_KEEP_DAYS=0 表示永久保留', () => {
     delete process.env.TRASH_KEEP_DAYS;
   }
 });
+
+test('清空回收站:接口立即物理删除本地文件', async () => {
+  const dir = trashDirOf(uploadsDir);
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  const id = await createPrompt('EmptyTrash');
+  await uploadAsset(id);
+  const del = await fetch(`${base}/api/prompts/${id}`, { method: 'DELETE' });
+  expect(del.status).toBe(204);
+
+  const stats = (await (await fetch(`${base}/api/trash`)).json()) as {
+    files: number;
+    bytes: number;
+  };
+  expect(stats.files).toBe(1);
+  expect(stats.bytes).toBeGreaterThan(0);
+
+  const emptied = (await (
+    await fetch(`${base}/api/trash`, { method: 'DELETE' })
+  ).json()) as {
+    removedFiles: number;
+    removedBytes: number;
+    remaining: { files: number; bytes: number };
+  };
+  expect(emptied.removedFiles).toBe(1);
+  expect(emptied.removedBytes).toBeGreaterThan(0);
+  expect(emptied.remaining).toEqual({ files: 0, bytes: 0 });
+  expect(
+    fs.readdirSync(dir).filter((n) => n !== 'manifest.jsonl'),
+  ).toEqual([]);
+});

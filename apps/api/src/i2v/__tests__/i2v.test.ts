@@ -151,6 +151,7 @@ beforeAll(async () => {
   process.env.PROVIDER_CONFIG_PATH = path.join(tmpDir, 'provider.json');
   process.env.WORKSHOP_CONFIG_PATH = path.join(tmpDir, 'workshop.json');
   process.env.PROMPTS_CONFIG_PATH = path.join(tmpDir, 'prompts.json');
+  process.env.COMFY_CONFIG_PATH = path.join(tmpDir, 'comfy.json');
 
   comfySrv = await startFakeComfy();
   process.env.COMFY_URL = comfySrv.url;
@@ -411,3 +412,39 @@ test('/gen/status 反映可达性与活跃任务数', async () => {
 
 // keep the unused-import linter quiet in environments where vi is optional
 void vi;
+
+test('生成成功后自动删除 ComfyUI output 里同任务前缀的产物', async () => {
+  const comfyOutput = path.join(tmpDir, 'comfy-output');
+  const outDir = path.join(comfyOutput, 'forge-i2v');
+  fs.mkdirSync(outDir, { recursive: true });
+  process.env.COMFY_OUTPUT_DIR = comfyOutput;
+  try {
+    const { assetId } = await seedPromptWithImage();
+    const before = comfy.submitted.length;
+    const start = await json<JobView>('POST', `/api/gen/assets/${assetId}/i2v`);
+    expect(start.status).toBe(201);
+
+    await waitForSubmit(before);
+    const prefix = start.data.id.slice(0, 8);
+    // ComfyUI 的产物:mp4 + 首帧 png,都该在任务成功后清掉
+    const mp4 = path.join(outDir, `${prefix}_00001_.mp4`);
+    const png = path.join(outDir, `${prefix}_00001_.png`);
+    fs.writeFileSync(mp4, 'x');
+    fs.writeFileSync(png, 'x');
+
+    comfy.history.set(comfy.submitted[before].prompt_id, {
+      status: { status_str: 'success', completed: true },
+      outputs: { '22': { gifs: [{ filename: 'out.mp4', subfolder: 'forge-i2v' }] } },
+    });
+
+    const done = await waitFor(async () => {
+      const job = await json<JobView>('GET', `/api/gen/jobs/${start.data.id}`);
+      return job.data.status === 'success' ? job.data : null;
+    });
+    expect(done).not.toBeNull();
+    expect(fs.existsSync(mp4)).toBe(false);
+    expect(fs.existsSync(png)).toBe(false);
+  } finally {
+    delete process.env.COMFY_OUTPUT_DIR;
+  }
+}, 20_000);

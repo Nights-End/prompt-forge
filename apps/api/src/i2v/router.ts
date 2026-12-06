@@ -14,6 +14,12 @@ import {
   MAX_ACTIVE_JOBS,
 } from './template.js';
 import { storagePathToFs } from '../uploads.js';
+import { loadComfyConfig, resolveComfyOutputDir } from '../comfy/config.js';
+import {
+  cleanComfyOutput,
+  getComfyOutputStats,
+  removeComfyOutputFiles,
+} from '../comfy/output.js';
 
 export interface GenJobView {
   id: string;
@@ -145,6 +151,7 @@ export function createGenRouter(
         const { bytes, mime } = await comfy.fetchOutput(img.subfolder, img.filename);
         if (jobRepo.getById(job.id)?.status === 'cancelled') return;
         const asset = await persistImage(job, img.filename, bytes, mime);
+        cleanComfyOriginals(job, img.subfolder);
         jobRepo.update(job.id, { status: 'success', outputAssetId: asset.id, error: null });
         return;
       }
@@ -158,6 +165,7 @@ export function createGenRouter(
       const { bytes, mime } = await comfy.fetchOutput(gif.subfolder, gif.filename);
       if (jobRepo.getById(job.id)?.status === 'cancelled') return;
       const asset = await persistVideo(job, gif.filename, bytes, mime);
+      cleanComfyOriginals(job, gif.subfolder);
       jobRepo.update(job.id, { status: 'success', outputAssetId: asset.id, error: null });
       return;
     }
@@ -300,6 +308,18 @@ export function createGenRouter(
     });
   }
 
+  /** 生成结果已经落到 uploads 后,清掉 ComfyUI 那份重复文件(含视频首帧 png)。 */
+  function cleanComfyOriginals(job: GenJob, subfolder: string) {
+    if (!loadComfyConfig().deleteAfterCopy) return;
+    const outputDir = resolveComfyOutputDir();
+    if (!outputDir) return;
+    try {
+      removeComfyOutputFiles(outputDir, subfolder, job.id.slice(0, 8));
+    } catch (e) {
+      console.error('[gen] failed to clean ComfyUI output:', e);
+    }
+  }
+
   // Startup reconciliation: a job that references a ComfyUI run that no longer
   // exists (ComfyUI restarted and its history is gone) is failed after a grace
   // period; a job that was never submitted is picked up by the poll loop.
@@ -320,6 +340,15 @@ export function createGenRouter(
     const reachable = await comfy.ping();
     const queue = reachable ? await comfy.queue().catch(() => undefined) : undefined;
     res.json({ comfyReachable: reachable, activeJobs: jobRepo.listActive().length, queue });
+  });
+
+  // ComfyUI output 里本项目生成的废文件(仅 forge-t2i / forge-i2v)
+  router.get('/output', (_req, res) => {
+    res.json(getComfyOutputStats(resolveComfyOutputDir()));
+  });
+
+  router.delete('/output', (_req, res) => {
+    res.json(cleanComfyOutput(resolveComfyOutputDir()));
   });
 
   router.get('/jobs', (req, res) => {

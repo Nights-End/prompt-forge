@@ -27,6 +27,9 @@ apps/api/data/prompts.json
 # Local vision model config (can contain an API key)
 apps/api/data/vision.json
 
+# Local ComfyUI output dir config (machine-specific path)
+apps/api/data/comfy.json
+
 # /api/ext boundary config (origin allow-list + token hash; never commit)
 apps/api/data/ext.json
 

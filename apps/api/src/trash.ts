@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Asset, Prompt } from '@prompt-forge/shared';
+import type { Asset, EmptyTrashResult, Prompt, TrashStats } from '@prompt-forge/shared';
 import { storagePathToFs } from './uploads.js';
 
 // 删除不再直接 unlink:文件挪进 uploads/.trash,元数据追加到 manifest.jsonl。
@@ -259,4 +259,102 @@ export function pruneTrash(
 
   rewriteManifest(dir, kept);
   return removed;
+}
+
+/** 回收站当前占用(文件数/字节数),不含 manifest 本身。 */
+export function getTrashStats(uploadsDir: string): TrashStats {
+  const dir = trashDirOf(uploadsDir);
+  if (!fs.existsSync(dir)) return { files: 0, bytes: 0 };
+  let files = 0;
+  let bytes = 0;
+  for (const name of fs.readdirSync(dir)) {
+    if (name === MANIFEST || name.startsWith('.')) continue;
+    const full = path.join(dir, name);
+    try {
+      const st = fs.statSync(full);
+      if (!st.isFile()) continue;
+      files += 1;
+      bytes += st.size;
+    } catch {
+      /* 并发删掉了:忽略 */
+    }
+  }
+  return { files, bytes };
+}
+
+/**
+ * 立即清空回收站(用户手动触发,不等保留期)。删不掉的(Windows 被占用)
+ * 保留 manifest 记录,等下次启动 prune 再试。
+ */
+export function emptyTrash(uploadsDir: string): EmptyTrashResult {
+  const dir = trashDirOf(uploadsDir);
+  if (!fs.existsSync(dir)) {
+    return { removedFiles: 0, removedBytes: 0, remaining: { files: 0, bytes: 0 } };
+  }
+
+  const manifestPath = path.join(dir, MANIFEST);
+  const rawLines = fs.existsSync(manifestPath)
+    ? fs.readFileSync(manifestPath, 'utf8').split('\n').filter((l) => l.trim())
+    : [];
+
+  let removedFiles = 0;
+  let removedBytes = 0;
+  const kept: string[] = [];
+  const referenced = new Set<string>();
+
+  for (const line of rawLines) {
+    let entry: TrashEntry | null = null;
+    try {
+      entry = JSON.parse(line) as TrashEntry;
+    } catch {
+      /* 坏行:原样留着 */
+    }
+    if (!entry) {
+      kept.push(line);
+      continue;
+    }
+    let allGone = true;
+    for (const f of entry.files ?? []) {
+      const full = path.join(dir, f.trashedAs);
+      try {
+        if (!fs.existsSync(full)) continue;
+        const size = fs.statSync(full).size;
+        fs.rmSync(full, { force: true });
+        if (fs.existsSync(full)) {
+          allGone = false;
+          continue;
+        }
+        removedFiles += 1;
+        removedBytes += size;
+      } catch {
+        allGone = false;
+      }
+      if (fs.existsSync(full)) allGone = false;
+    }
+    if (!allGone) {
+      kept.push(line);
+      for (const f of entry.files ?? []) referenced.add(f.trashedAs);
+    }
+  }
+
+  // manifest 没引用的残余/孤儿文件也一起清掉
+  for (const name of fs.readdirSync(dir)) {
+    if (name === MANIFEST || name.startsWith('.')) continue;
+    if (referenced.has(name)) continue;
+    const full = path.join(dir, name);
+    try {
+      const st = fs.statSync(full);
+      if (!st.isFile()) continue;
+      fs.rmSync(full, { force: true });
+      if (!fs.existsSync(full)) {
+        removedFiles += 1;
+        removedBytes += st.size;
+      }
+    } catch {
+      /* 删不掉的留到下次 */
+    }
+  }
+
+  rewriteManifest(dir, kept);
+  return { removedFiles, removedBytes, remaining: getTrashStats(uploadsDir) };
 }

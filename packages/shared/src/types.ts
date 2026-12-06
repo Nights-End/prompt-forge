@@ -194,3 +194,33 @@ export interface ToolResult {
   role: 'tool';
   content: string;
 }
+
+export interface TrashStats {
+  files: number;
+  bytes: number;
+}
+
+export interface EmptyTrashResult {
+  removedFiles: number;
+  removedBytes: number;
+  remaining: TrashStats;
+}
+
+export interface ComfyOutputSettings {
+  outputDir: string;
+  /** true 时 outputDir 来自 COMFY_OUTPUT_DIR,设置页只读。 */
+  envOutputDir: boolean;
+  deleteAfterCopy: boolean;
+}
+
+export interface ComfyOutputStats {
+  dir: string;
+  files: number;
+  bytes: number;
+}
+
+export interface CleanComfyOutputResult {
+  removedFiles: number;
+  removedBytes: number;
+  remaining: ComfyOutputStats;
+}

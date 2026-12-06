@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import fs from 'node:fs';
+import type { ComfyOutputSettings } from '@prompt-forge/shared';
 import {
   loadProviderConfig,
   saveProviderConfig,
@@ -24,6 +26,11 @@ import {
   loadPromptsConfig,
   savePromptsConfig,
 } from '../prompts/config.js';
+import {
+  loadComfyConfig,
+  resolveComfyOutputDir,
+  saveComfyConfig,
+} from '../comfy/config.js';
 
 const DEFAULT_CATEGORY_MAX = 50;
 
@@ -53,6 +60,15 @@ function searchPublicShape(config: SearchConfig) {
     provider: config.provider,
     hasApiKey: Boolean(config.apiKey),
     envApiKey: Boolean(process.env.PF_SEARCH_API_KEY),
+  };
+}
+
+function comfyPublicShape(): ComfyOutputSettings {
+  const config = loadComfyConfig();
+  return {
+    outputDir: resolveComfyOutputDir(),
+    envOutputDir: Boolean(process.env.COMFY_OUTPUT_DIR?.trim()),
+    deleteAfterCopy: config.deleteAfterCopy,
   };
 }
 
@@ -283,6 +299,51 @@ export function createSettingsRouter(deps: SettingsDeps = {}): Router {
 
     saveSearchConfig(newConfig);
     res.json(searchPublicShape(newConfig));
+  });
+
+  router.get('/comfy', (_req, res) => {
+    res.json(comfyPublicShape());
+  });
+
+  router.put('/comfy', (req, res) => {
+    const body = (req.body ?? {}) as {
+      outputDir?: unknown;
+      deleteAfterCopy?: unknown;
+    };
+    const config = loadComfyConfig();
+
+    if (body.outputDir !== undefined) {
+      if (typeof body.outputDir !== 'string') {
+        res.status(400).json({ error: 'outputDir must be a string' });
+        return;
+      }
+      const dir = body.outputDir.trim();
+      if (dir) {
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(dir);
+        } catch {
+          res.status(400).json({ error: `outputDir does not exist: ${dir}` });
+          return;
+        }
+        if (!stat.isDirectory()) {
+          res.status(400).json({ error: `outputDir is not a directory: ${dir}` });
+          return;
+        }
+      }
+      config.outputDir = dir;
+    }
+
+    if (body.deleteAfterCopy !== undefined) {
+      if (typeof body.deleteAfterCopy !== 'boolean') {
+        res.status(400).json({ error: 'deleteAfterCopy must be a boolean' });
+        return;
+      }
+      config.deleteAfterCopy = body.deleteAfterCopy;
+    }
+
+    saveComfyConfig(config);
+    res.json(comfyPublicShape());
   });
 
   router.get('/prompts', (_req, res) => {

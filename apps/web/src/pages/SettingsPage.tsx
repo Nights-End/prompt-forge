@@ -1,4 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
+import type {
+  ComfyOutputSettings,
+  ComfyOutputStats,
+  TrashStats,
+} from '@prompt-forge/shared';
 import { api } from '../api/client';
 import {
   ProviderId,
@@ -14,6 +19,18 @@ const PROVIDER_META: { id: ProviderId; name: string; hint: string }[] = [
   { id: 'local', name: '本地 (Ollama)', hint: '用于敏感内容，运行在你的机器上。' },
   { id: 'cloud', name: '云端 (OpenAI 兼容)', hint: '用于高质量任务。密钥通过环境变量 PF_LLM_API_KEY 或下方填写。' },
 ];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
 
 export default function SettingsPage() {
   const [configs, setConfigs] = useState<Record<string, ProviderPublicSettings>>({});
@@ -54,6 +71,19 @@ export default function SettingsPage() {
   const [savedCategory, setSavedCategory] = useState(false);
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
 
+  const [trashStats, setTrashStats] = useState<TrashStats | null>(null);
+  const [trashBusy, setTrashBusy] = useState(false);
+  const [trashMessage, setTrashMessage] = useState('');
+
+  const [comfySettings, setComfySettings] = useState<ComfyOutputSettings | null>(null);
+  const [comfyDir, setComfyDir] = useState('');
+  const [comfyDeleteAfterCopy, setComfyDeleteAfterCopy] = useState(true);
+  const [savingComfy, setSavingComfy] = useState(false);
+  const [savedComfy, setSavedComfy] = useState(false);
+  const [comfyStats, setComfyStats] = useState<ComfyOutputStats | null>(null);
+  const [comfyBusy, setComfyBusy] = useState(false);
+  const [comfyMessage, setComfyMessage] = useState('');
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -90,6 +120,17 @@ export default function SettingsPage() {
       setDefaultCategory(prompts.defaultCategory);
       setSavedCategory(false);
       api.getCategories().then(setCategoryOptions).catch(() => {});
+
+      const trash = await api.getTrashStats();
+      setTrashStats(trash);
+      setTrashMessage('');
+
+      const comfy = await api.getComfySettings();
+      setComfySettings(comfy);
+      setComfyDir(comfy.outputDir);
+      setComfyDeleteAfterCopy(comfy.deleteAfterCopy);
+      setSavedComfy(false);
+      api.getComfyOutputStats().then(setComfyStats).catch(() => setComfyStats(null));
     } catch (e) {
       setError(e instanceof Error ? e.message : '加载设置失败');
     } finally {
@@ -255,6 +296,82 @@ export default function SettingsPage() {
       setError(e instanceof Error ? e.message : '保存默认分类失败');
     } finally {
       setSavingCategory(false);
+    }
+  }
+
+  async function handleEmptyTrash() {
+    if (!trashStats || trashStats.files === 0) return;
+    if (
+      !confirm(
+        `彻底删除回收站中的 ${trashStats.files} 个文件（${formatBytes(trashStats.bytes)}）？此操作不可恢复。`,
+      )
+    ) {
+      return;
+    }
+    setTrashBusy(true);
+    setTrashMessage('');
+    setError('');
+    try {
+      const result = await api.emptyTrash();
+      setTrashStats(result.remaining);
+      setTrashMessage(
+        result.removedFiles > 0
+          ? `已删除 ${result.removedFiles} 个文件，释放 ${formatBytes(result.removedBytes)}`
+          : '回收站已为空',
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '清空回收站失败');
+    } finally {
+      setTrashBusy(false);
+    }
+  }
+
+  async function handleSaveComfy() {
+    setSavingComfy(true);
+    setSavedComfy(false);
+    setComfyMessage('');
+    setError('');
+    try {
+      const result = await api.saveComfySettings({
+        outputDir: comfyDir,
+        deleteAfterCopy: comfyDeleteAfterCopy,
+      });
+      setComfySettings(result);
+      setComfyDir(result.outputDir);
+      setComfyDeleteAfterCopy(result.deleteAfterCopy);
+      setSavedComfy(true);
+      api.getComfyOutputStats().then(setComfyStats).catch(() => {});
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '保存 ComfyUI 输出设置失败');
+    } finally {
+      setSavingComfy(false);
+    }
+  }
+
+  async function handleCleanComfy() {
+    if (!comfyStats || comfyStats.files === 0) return;
+    if (
+      !confirm(
+        `彻底删除 ComfyUI output 中本项目生成的 ${comfyStats.files} 个文件（${formatBytes(comfyStats.bytes)}）？应用里的图片/视频不受影响。`,
+      )
+    ) {
+      return;
+    }
+    setComfyBusy(true);
+    setComfyMessage('');
+    setError('');
+    try {
+      const result = await api.cleanComfyOutput();
+      setComfyStats(result.remaining);
+      setComfyMessage(
+        result.removedFiles > 0
+          ? `已删除 ${result.removedFiles} 个文件，释放 ${formatBytes(result.removedBytes)}`
+          : '没有可清理的文件',
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '清理 ComfyUI 输出失败');
+    } finally {
+      setComfyBusy(false);
     }
   }
 
@@ -572,6 +689,83 @@ export default function SettingsPage() {
           {savedCategory && <span className={styles.ok}>已保存 ✓</span>}
           <button onClick={handleSaveCategory} disabled={savingCategory}>
             {savingCategory ? '保存中…' : '保存默认分类'}
+          </button>
+        </div>
+      </div>
+
+      <h2 className={styles.sectionTitle}>回收站</h2>
+      <p className={styles.sub}>
+        删除的提示词和图片会先移入本地回收站（默认保留 7 天，可用 TRASH_KEEP_DAYS
+        调整）。清空回收站会立即物理删除这些本地文件，不可恢复。
+      </p>
+
+      <div className={styles.card}>
+        <p className={styles.hint}>
+          {trashStats && trashStats.files > 0
+            ? `当前回收站：${trashStats.files} 个文件，占用 ${formatBytes(trashStats.bytes)}`
+            : '回收站为空'}
+        </p>
+        <div className={styles.actions}>
+          {trashMessage && <span className={styles.ok}>{trashMessage}</span>}
+          <button
+            className={styles.dangerBtn}
+            onClick={handleEmptyTrash}
+            disabled={trashBusy || !trashStats || trashStats.files === 0}
+          >
+            {trashBusy ? '清理中…' : '清空回收站'}
+          </button>
+        </div>
+      </div>
+
+      <h2 className={styles.sectionTitle}>ComfyUI 输出清理</h2>
+      <p className={styles.sub}>
+        ComfyUI 生成完会把文件写在自己的 output 目录，应用只是再下载一份到 uploads。
+        填上 output 目录后，生成成功会自动删掉 ComfyUI 里的那份；也可以在这里一次性清理
+        <code> forge-t2i / forge-i2v </code> 里已堆积的废图（不会碰其他目录）。
+      </p>
+
+      <div className={styles.card}>
+        <label className={styles.field}>
+          <span>ComfyUI output 目录</span>
+          <input
+            type="text"
+            value={comfyDir}
+            onChange={(e) => setComfyDir(e.target.value)}
+            disabled={comfySettings?.envOutputDir}
+            placeholder="E:\AI\ComfyUI-JZ-V7\ComfyUI\output"
+          />
+          {comfySettings?.envOutputDir && (
+            <span className={styles.muted}>由环境变量 COMFY_OUTPUT_DIR 指定</span>
+          )}
+        </label>
+
+        <label className={styles.checkRow}>
+          <input
+            type="checkbox"
+            checked={comfyDeleteAfterCopy}
+            onChange={(e) => setComfyDeleteAfterCopy(e.target.checked)}
+          />
+          <span>生成成功后自动删除 ComfyUI 原文件</span>
+        </label>
+
+        <p className={styles.hint}>
+          {comfyStats && comfyStats.dir
+            ? `本项目在 ComfyUI output 里还有 ${comfyStats.files} 个文件，占用 ${formatBytes(comfyStats.bytes)}`
+            : '未配置 output 目录'}
+        </p>
+
+        <div className={styles.actions}>
+          {savedComfy && <span className={styles.ok}>已保存 ✓</span>}
+          {comfyMessage && <span className={styles.ok}>{comfyMessage}</span>}
+          <button onClick={handleSaveComfy} disabled={savingComfy}>
+            {savingComfy ? '保存中…' : '保存'}
+          </button>
+          <button
+            className={styles.dangerBtn}
+            onClick={handleCleanComfy}
+            disabled={comfyBusy || !comfyStats || comfyStats.files === 0}
+          >
+            {comfyBusy ? '清理中…' : '清理生成文件'}
           </button>
         </div>
       </div>
