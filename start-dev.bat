@@ -20,6 +20,8 @@ echo.
 rem open the browser ~7s later, once vite is up
 start "" /min cmd /c "timeout /t 7 >nul & explorer http://localhost:5273"
 
+rem bind to all interfaces so the tavern can be opened from phone over mesh
+set FORGE_HOST=0.0.0.0
 call pnpm run dev
 
 echo.
