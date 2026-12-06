@@ -1,6 +1,6 @@
 @echo off
 rem prompt-forge dev launcher -- works from anywhere (desktop shortcut ok)
-cd /d "D:\Projects\Others\prompt-forge"
+cd /d "%~dp0"
 title prompt-forge dev
 
 if not exist "node_modules\concurrently" (

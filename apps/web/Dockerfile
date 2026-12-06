@@ -1,9 +1,9 @@
 # ---- Build stage ----
-FROM node:20-slim AS build
+FROM node:20.19-slim AS build
 WORKDIR /app
 
 # pnpm is the package manager (package-lock.json is not used anymore)
-RUN npm install -g pnpm@10 --no-audit --no-fund
+RUN npm install -g pnpm@10.33.0 --no-audit --no-fund
 
 # Copy manifests first for better layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
@@ -20,7 +20,7 @@ RUN pnpm --filter @prompt-forge/shared build \
     && pnpm --filter @prompt-forge/web build
 
 # ---- Runtime stage ----
-FROM nginx:alpine AS runtime
+FROM nginx:stable-alpine AS runtime
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
 EXPOSE 80
