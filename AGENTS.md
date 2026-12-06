@@ -18,7 +18,7 @@ Web 应用：**提示词管理 + 文生图提示词工作台 + 本地生成管�
 
 | 层 | 选型 |
 |----|------|
-| 前端 | React 18 + Vite 5/6 + TypeScript，CSS Modules，react-router 6 |
+| 前端 | React 18 + Vite 6 + TypeScript，CSS Modules，react-router 7 |
 | 后端 | Node.js 20+ + Express 4 + TypeScript（ESM） |
 | 数据库 | SQLite（better-sqlite3），迁移 `PRAGMA user_version`（**v1~v12**；v8 为 data-only：genParams→assets） |
 | 生成 | 本地 ComfyUI HTTP API（t2i / i2v） |
@@ -136,3 +136,4 @@ GET    /api/health
 - **shared 包改动后必须先 `pnpm --filter @prompt-forge/shared build`**，api 通过 dist 引用；测试同理。
 - 计划文档在 `.kilo/plans/`；新命令/agent 放 `.kilo/` 下（不用 `.kilocode/`）。
 - 迁移只追加、不修改历史项；data-only 迁移在对应 index 的版本事务内执行一次。
+- 依赖升级后跑 `pnpm audit`（当前应为 0）；间接依赖漏洞用根 `package.json` 的 `pnpm.overrides` 锁到已修复版本，不要只改直接依赖。
