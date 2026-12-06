@@ -407,6 +407,7 @@ export default function DetailPage() {
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [editing, setEditing] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -556,41 +557,47 @@ export default function DetailPage() {
   const rendered = prompt ? renderTemplate(prompt.content, values) : '';
 
   async function handleSave(form: FormState) {
-    const input = formToInput(form);
-    if (form.type !== 'text') delete input.parameters;
-    await api.updatePrompt(id, input);
+    setSaveError('');
+    try {
+      const input = formToInput(form);
+      if (form.type !== 'text') delete input.parameters;
+      await api.updatePrompt(id, input);
 
-    const keptIds = new Set(form.existingImages.map((e) => e.id));
-    for (const a of assets) {
-      if (a.kind !== 'image') continue;
-      if (!keptIds.has(a.id)) await api.deleteAsset(id, a.id);
-    }
+      const keptIds = new Set(form.existingImages.map((e) => e.id));
+      for (const a of assets) {
+        if (a.kind !== 'image') continue;
+        if (!keptIds.has(a.id)) await api.deleteAsset(id, a.id);
+      }
 
-    await Promise.all(
-      form.existingImages.map((e) => {
-        const original = assets.find((a) => a.id === e.id);
-        if (
-          original &&
-          JSON.stringify(getAssetGenParams(original)) !== JSON.stringify(e.params)
-        ) {
-          return api.updateAssetGenParams(id, e.id, e.params);
-        }
-        return Promise.resolve();
-      }),
-    );
-
-    if (form.images.length > 0) {
-      const uploaded = await api.uploadAssets(
-        id,
-        form.images.map((im) => im.file),
-      );
       await Promise.all(
-        uploaded.map((asset, i) => {
-          const params = form.images[i]?.params ?? {};
-          if (Object.keys(params).length === 0) return Promise.resolve();
-          return api.updateAssetGenParams(id, asset.id, params);
+        form.existingImages.map((e) => {
+          const original = assets.find((a) => a.id === e.id);
+          if (
+            original &&
+            JSON.stringify(getAssetGenParams(original)) !== JSON.stringify(e.params)
+          ) {
+            return api.updateAssetGenParams(id, e.id, e.params);
+          }
+          return Promise.resolve();
         }),
       );
+
+      if (form.images.length > 0) {
+        const uploaded = await api.uploadAssets(
+          id,
+          form.images.map((im) => im.file),
+        );
+        await Promise.all(
+          uploaded.map((asset, i) => {
+            const params = form.images[i]?.params ?? {};
+            if (Object.keys(params).length === 0) return Promise.resolve();
+            return api.updateAssetGenParams(id, asset.id, params);
+          }),
+        );
+      }
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : '保存失败');
+      return;
     }
 
     setEditing(false);
@@ -599,14 +606,24 @@ export default function DetailPage() {
 
   async function handleDelete() {
     if (!confirm('删除这条提示词？')) return;
-    await api.deletePrompt(id);
-    navigate('/');
+    setSaveError('');
+    try {
+      await api.deletePrompt(id);
+      navigate('/');
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : '删除失败');
+    }
   }
 
   async function handleDeleteAsset(assetId: string) {
     if (!confirm('删除这张图片？')) return;
-    await api.deleteAsset(id, assetId);
-    load();
+    setSaveError('');
+    try {
+      await api.deleteAsset(id, assetId);
+      load();
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : '删除图片失败');
+    }
   }
 
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -741,6 +758,7 @@ export default function DetailPage() {
     return (
       <div className={styles.page}>
         <h1 className={styles.title}>编辑：{prompt.title}</h1>
+        {saveError && <div className={styles.error}>{saveError}</div>}
         <PromptForm
           initial={promptToForm(prompt, assets)}
           submitLabel="保存"
@@ -756,6 +774,8 @@ export default function DetailPage() {
       <button className={styles.back} onClick={() => navigate('/')}>
         ← Back
       </button>
+
+      {saveError && <div className={styles.error}>{saveError}</div>}
 
       <div className={styles.head}>
         <h1 className={styles.title}>
@@ -775,7 +795,14 @@ export default function DetailPage() {
           >
             {templatizing ? '转换中…' : '✨ AI 转模板'}
           </button>
-          <button onClick={() => setEditing(true)}>编辑</button>
+          <button
+            onClick={() => {
+              setSaveError('');
+              setEditing(true);
+            }}
+          >
+            编辑
+          </button>
           <button className={styles.danger} onClick={handleDelete}>
             删除
           </button>

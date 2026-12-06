@@ -739,6 +739,24 @@ export default function WorkshopPage() {
   streamingRef.current = streaming;
   const reverseBusyRef = useRef(reverseBusy);
   reverseBusyRef.current = reverseBusy;
+  // Which conversation is on screen right now. Stream callbacks capture the
+  // conversation they were started for; without this check a late `done` lands
+  // in whichever conversation the user switched to.
+  const currentConvIdRef = useRef<string | null>(null);
+  currentConvIdRef.current = conversation?.id ?? null;
+
+  // Leaving the page must not leave an SSE request and a flush timer running
+  // against a conversation the user can no longer see.
+  useEffect(() => {
+    return () => {
+      stopRef.current?.abort();
+      reverseStopRef.current?.abort();
+      if (flushTimerRef.current !== null) window.clearInterval(flushTimerRef.current);
+      if (reverseFlushTimerRef.current !== null) {
+        window.clearInterval(reverseFlushTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -793,6 +811,7 @@ export default function WorkshopPage() {
       }
     }
     const convId = conv.id;
+    currentConvIdRef.current = convId;
     const sendingImages = [...images];
     setReverseBusy(true);
     setBanner('');
@@ -806,6 +825,7 @@ export default function WorkshopPage() {
       { images: sendingImages },
       {
         onChunk: (text) => {
+          if (currentConvIdRef.current !== convId) return;
           reverseAccRef.current += text;
           if (reverseFlushTimerRef.current === null) {
             reverseFlushTimerRef.current = window.setInterval(() => {
@@ -814,6 +834,7 @@ export default function WorkshopPage() {
           }
         },
         onDone: ({ content }) => {
+          if (currentConvIdRef.current !== convId) return;
           stopReverseFlush();
           setCurrentPrompt(content);
           setBanner('提示词反推完成');
@@ -822,6 +843,7 @@ export default function WorkshopPage() {
           if (firstRound && conv) void autoGenerateTitle(conv.id);
         },
         onError: (message) => {
+          if (currentConvIdRef.current !== convId) return;
           stopReverseFlush();
           setBanner(message);
         },
@@ -911,6 +933,7 @@ export default function WorkshopPage() {
       }
     }
     const convId = conv.id;
+    currentConvIdRef.current = convId;
     const sendingImages = [...images];
     const userMsg: ConversationMessage = {
       id: crypto.randomUUID(),
@@ -938,6 +961,7 @@ export default function WorkshopPage() {
       },
       {
         onChunk: (text) => {
+          if (currentConvIdRef.current !== convId) return;
           streamTextRef.current += text;
           streamDirtyRef.current = true;
           setVisionStatus(null);
@@ -951,6 +975,7 @@ export default function WorkshopPage() {
           }
         },
         onDone: ({ content: full }) => {
+          if (currentConvIdRef.current !== convId) return;
           streamTextRef.current = '';
           streamDirtyRef.current = false;
           setMessages((m) => [
@@ -968,6 +993,7 @@ export default function WorkshopPage() {
           setVisionStatus(null);
         },
         onError: (message) => {
+          if (currentConvIdRef.current !== convId) return;
           setStreamError(message);
           setStreamText('');
           setToolSearchQuery(null);
@@ -975,9 +1001,11 @@ export default function WorkshopPage() {
           setMessages((m) => (m.at(-1)?.role === 'user' ? m.slice(0, -1) : m));
         },
         onToolSearch: (query) => {
+          if (currentConvIdRef.current !== convId) return;
           setToolSearchQuery(query);
         },
         onVision: (status) => {
+          if (currentConvIdRef.current !== convId) return;
           setVisionStatus(status);
         },
       },
@@ -1135,6 +1163,7 @@ export default function WorkshopPage() {
           <select
             className={styles.select}
             value={conversation?.id ?? ''}
+            disabled={streaming || reverseBusy}
             onChange={(e) => {
               if (e.target.value) loadConversation(e.target.value).catch(() => undefined);
             }}
@@ -1148,8 +1177,14 @@ export default function WorkshopPage() {
               </option>
             ))}
           </select>
-          <button onClick={handleNewConversation}>+ 新对话</button>
-          <button className={styles.danger} onClick={handleDeleteConversation}>
+          <button onClick={handleNewConversation} disabled={streaming || reverseBusy}>
+            + 新对话
+          </button>
+          <button
+            className={styles.danger}
+            onClick={handleDeleteConversation}
+            disabled={streaming || reverseBusy}
+          >
             删除会话
           </button>
         </div>
