@@ -103,16 +103,33 @@ export class ComfyClient {
     return all[promptId] ?? null;
   }
 
-  async queue(): Promise<{ running: number; pending: number; ids: string[] }> {
+  async queue(): Promise<{
+    running: number;
+    pending: number;
+    ids: string[];
+    runningIds: string[];
+    pendingIds: string[];
+  }> {
     const q = await this.req<{
       queue_running: unknown[];
       queue_pending: unknown[];
     }>('/queue');
     // 每个元素形状 [number, prompt_id, prompt, ...];防御性解析,失败不致命。
-    const ids = [...q.queue_running, ...q.queue_pending]
-      .map((item) => (Array.isArray(item) && typeof item[1] === 'string' ? (item[1] as string) : null))
-      .filter((x): x is string => x !== null);
-    return { running: q.queue_running.length, pending: q.queue_pending.length, ids };
+    const idsOf = (items: unknown[]) =>
+      items
+        .map((item) =>
+          Array.isArray(item) && typeof item[1] === 'string' ? (item[1] as string) : null,
+        )
+        .filter((x): x is string => x !== null);
+    const runningIds = idsOf(q.queue_running);
+    const pendingIds = idsOf(q.queue_pending);
+    return {
+      running: q.queue_running.length,
+      pending: q.queue_pending.length,
+      ids: [...runningIds, ...pendingIds],
+      runningIds,
+      pendingIds,
+    };
   }
 
   /** UNETLoader 节点可选的模型枚举(ComfyUI /object_info)。 */
@@ -155,17 +172,26 @@ export class ComfyClient {
     }
   }
 
-  async interrupt(promptId: string): Promise<void> {
-    // ComfyUI has no per-prompt delete by id in older builds; use the queue
-    // delete API with the running prompt id, ignore failures (best effort).
+  /**
+   * Cancel one prompt. `/queue` with `delete` removes a pending item, but a
+   * running item is only stopped by `/interrupt`. Never send `clear: true`:
+   * ComfyUI treats it as `wipe_queue()` and drops every other user's job too.
+   */
+  async cancel(promptId: string): Promise<void> {
     try {
+      const q = await this.queue();
+      if (q.runningIds.includes(promptId)) {
+        await this.req('/interrupt', { method: 'POST' });
+        return;
+      }
+      if (!q.pendingIds.includes(promptId)) return;
       await this.req('/queue', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clear: true, delete: [promptId] }),
+        body: JSON.stringify({ delete: [promptId] }),
       });
     } catch {
-      // best effort
+      // best effort: the job is marked cancelled locally either way
     }
   }
 }

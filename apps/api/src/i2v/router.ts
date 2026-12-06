@@ -62,30 +62,60 @@ export function createGenRouter(
   function ensurePolling() {
     if (pollStarted) return;
     pollStarted = true;
-    const timer = setInterval(tick, POLL_INTERVAL_MS);
+    const timer = setInterval(() => void tick(), POLL_INTERVAL_MS);
     timer.unref?.();
   }
 
+  // A tick can take longer than POLL_INTERVAL_MS (a submit is an upload plus a
+  // /prompt call; a poll is history + queue). Without these guards the next
+  // interval fires mid-tick and the same job is advanced twice: both reads see
+  // `comfyPromptId === null` and both submit, spending GPU twice and writing two
+  // output assets for one job. `ticking` serialises ticks; `inFlight` also
+  // covers the direct advance() call made by the create routes.
+  let ticking = false;
+  const inFlight = new Set<string>();
+
   async function tick() {
-    for (const job of jobRepo.listActive()) {
-      try {
-        await advance(job);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        console.error('[gen] tick error:', msg);
-        // 4xx 是永久性拒绝(校验失败/文件不存在),重试永远同错 → 直接 failed。
-        // 网络异常/5xx 才当 ComfyUI 暂时不可达,保持 pending 等 5s 重试。
-        const status = (e as { status?: number }).status;
-        const permanent = typeof status === 'number' && status >= 400 && status < 500;
-        jobRepo.update(job.id, {
-          status: permanent ? 'failed' : 'pending',
-          error: msg,
-        });
+    if (ticking) return;
+    ticking = true;
+    try {
+      for (const job of jobRepo.listActive()) {
+        if (inFlight.has(job.id)) continue;
+        await advanceSafely(job);
       }
+    } finally {
+      ticking = false;
+    }
+  }
+
+  async function advanceSafely(job: GenJob) {
+    if (inFlight.has(job.id)) return;
+    inFlight.add(job.id);
+    try {
+      await advance(job);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('[gen] advance error:', msg);
+      // A cancel that landed while this tick was in flight must win over the
+      // error bookkeeping below.
+      if (jobRepo.getById(job.id)?.status === 'cancelled') return;
+      // 4xx 是永久性拒绝(校验失败/文件不存在),重试永远同错 → 直接 failed。
+      // 网络异常/5xx 才当 ComfyUI 暂时不可达,保持 pending 等 5s 重试。
+      const status = (e as { status?: number }).status;
+      const permanent = typeof status === 'number' && status >= 400 && status < 500;
+      jobRepo.update(job.id, {
+        status: permanent ? 'failed' : 'pending',
+        error: msg,
+      });
+    } finally {
+      inFlight.delete(job.id);
     }
   }
 
   async function advance(job: GenJob) {
+    // A cancel can land while this tick is already in flight. Re-read before
+    // any state write so cancelled never flips back to success/failed.
+    if (jobRepo.getById(job.id)?.status === 'cancelled') return;
     if (!job.comfyPromptId) {
       // Not yet submitted — submit now (covers both fresh jobs and jobs that
       // survived a restart without ever reaching ComfyUI).
@@ -113,6 +143,7 @@ export function createGenRouter(
         const img = output.images?.[0];
         if (!img) continue;
         const { bytes, mime } = await comfy.fetchOutput(img.subfolder, img.filename);
+        if (jobRepo.getById(job.id)?.status === 'cancelled') return;
         const asset = await persistImage(job, img.filename, bytes, mime);
         jobRepo.update(job.id, { status: 'success', outputAssetId: asset.id, error: null });
         return;
@@ -125,6 +156,7 @@ export function createGenRouter(
       const gif = output.gifs?.[0];
       if (!gif) continue;
       const { bytes, mime } = await comfy.fetchOutput(gif.subfolder, gif.filename);
+      if (jobRepo.getById(job.id)?.status === 'cancelled') return;
       const asset = await persistVideo(job, gif.filename, bytes, mime);
       jobRepo.update(job.id, { status: 'success', outputAssetId: asset.id, error: null });
       return;
@@ -277,6 +309,10 @@ export function createGenRouter(
     }
   }
   reconcile();
+  // reconcile() only marks dead jobs failed; live ones still need the loop to
+  // resume after a restart. Without this a job left pending/running would never
+  // advance again and would keep holding a MAX_ACTIVE_JOBS slot forever.
+  if (jobRepo.listActive().length > 0) ensurePolling();
 
   // ---- routes ----------------------------------------------------------
 
@@ -349,7 +385,7 @@ export function createGenRouter(
     ensurePolling();
     // Kick the first poll immediately so submission errors surface fast.
     const fresh = jobRepo.getById(job.id);
-    if (fresh) advance(fresh).catch((e) => console.error('[i2v] advance failed:', e));
+    if (fresh) void advanceSafely(fresh);
     res.status(201).json(toView(job));
   });
 
@@ -457,7 +493,7 @@ export function createGenRouter(
     });
     ensurePolling();
     const fresh = jobRepo.getById(job.id);
-    if (fresh) advance(fresh).catch((e) => console.error('[t2i] advance failed:', e));
+    if (fresh) void advanceSafely(fresh);
     res.status(201).json(toView(job));
   });
 
@@ -493,7 +529,7 @@ export function createGenRouter(
     }
     ensurePolling();
     const fresh = jobRepo.getById(job.id);
-    if (fresh) advance(fresh).catch((e) => console.error('[gen] advance failed:', e));
+    if (fresh) void advanceSafely(fresh);
     res.json(toView(updated));
   });
 
@@ -507,7 +543,7 @@ export function createGenRouter(
       res.json(toView(job));
       return;
     }
-    if (job.comfyPromptId) await comfy.interrupt(job.comfyPromptId);
+    if (job.comfyPromptId) await comfy.cancel(job.comfyPromptId);
     const updated = jobRepo.update(job.id, { status: 'cancelled' });
     if (!updated) {
       res.status(404).json({ error: 'not found' });

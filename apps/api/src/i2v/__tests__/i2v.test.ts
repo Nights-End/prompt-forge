@@ -23,6 +23,14 @@ const comfy = {
   history: new Map<string, HistoryState>(),
   reachable: true,
   mp4: Buffer.from('fake-mp4-bytes'),
+  // Queue view for cancel tests. Running ids are set explicitly; pending ids
+  // are derived from submissions that have not completed yet.
+  queueRunning: [] as string[],
+  queuePosts: [] as unknown[],
+  interrupts: 0,
+  // Delays the /prompt response so a poll tick can overlap a slow submit —
+  // used to prove the single-flight guard.
+  submitDelayMs: 0,
 };
 
 function startFakeComfy(): Promise<{ server: Server; url: string; close: () => void }> {
@@ -58,8 +66,12 @@ function startFakeComfy(): Promise<{ server: Server; url: string; close: () => v
         const prompt_id = `fake-${comfy.submitted.length + 1}`;
         comfy.submitted.push({ prompt_id, graph: parsed.prompt });
         comfy.history.set(prompt_id, {}); // queued, not yet run
-        res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ prompt_id, number: comfy.submitted.length }));
+        const respond = () => {
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ prompt_id, number: comfy.submitted.length }));
+        };
+        if (comfy.submitDelayMs > 0) setTimeout(respond, comfy.submitDelayMs);
+        else respond();
       });
       return;
     }
@@ -72,8 +84,20 @@ function startFakeComfy(): Promise<{ server: Server; url: string; close: () => v
       return;
     }
     if (url.pathname === '/queue' && req.method === 'GET') {
+      const pendingIds = comfy.submitted
+        .filter(
+          (s) =>
+            !comfy.history.get(s.prompt_id)?.completed &&
+            !comfy.queueRunning.includes(s.prompt_id),
+        )
+        .map((s) => s.prompt_id);
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ queue_running: [], queue_pending: comfy.submitted.filter((s) => !comfy.history.get(s.prompt_id)?.completed).map((_, i) => [i]) }));
+      res.end(
+        JSON.stringify({
+          queue_running: comfy.queueRunning.map((id, i) => [i, id]),
+          queue_pending: pendingIds.map((id, i) => [i, id]),
+        }),
+      );
       return;
     }
     if (url.pathname === '/view') {
@@ -82,6 +106,20 @@ function startFakeComfy(): Promise<{ server: Server; url: string; close: () => v
       return;
     }
     if (url.pathname === '/queue' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        try {
+          comfy.queuePosts.push(JSON.parse(body));
+        } catch {
+          comfy.queuePosts.push(body);
+        }
+        res.end('{}');
+      });
+      return;
+    }
+    if (url.pathname === '/interrupt' && req.method === 'POST') {
+      comfy.interrupts += 1;
       res.end('{}');
       return;
     }
@@ -314,6 +352,55 @@ test('取消:pending/running → cancelled(终端态)', async () => {
   const after = await json<JobView>('GET', `/api/gen/jobs/${start.data.id}`);
   expect(after.data.status).toBe('cancelled');
 }, 20_000);
+
+test('取消不清空队列:排队任务只 delete 指定 id,运行中任务走 interrupt', async () => {
+  // 排队中:只从队列删除这一条,绝不发 clear
+  const pending = await seedPromptWithImage();
+  const beforePending = comfy.submitted.length;
+  const pendingJob = await json<JobView>('POST', `/api/gen/assets/${pending.assetId}/i2v`);
+  await waitForSubmit(beforePending);
+  const pendingId = comfy.submitted[beforePending].prompt_id;
+  comfy.queueRunning = [];
+  comfy.queuePosts.length = 0;
+  comfy.interrupts = 0;
+
+  const cancelledPending = await json<JobView>('DELETE', `/api/gen/jobs/${pendingJob.data.id}`);
+  expect(cancelledPending.data.status).toBe('cancelled');
+  expect(comfy.queuePosts).toEqual([{ delete: [pendingId] }]);
+  expect(comfy.interrupts).toBe(0);
+
+  // 运行中:只能 /interrupt,delete 删不掉正在跑的任务
+  const running = await seedPromptWithImage();
+  const beforeRunning = comfy.submitted.length;
+  const runningJob = await json<JobView>('POST', `/api/gen/assets/${running.assetId}/i2v`);
+  await waitForSubmit(beforeRunning);
+  const runningId = comfy.submitted[beforeRunning].prompt_id;
+  comfy.queueRunning = [runningId];
+  comfy.queuePosts.length = 0;
+  comfy.interrupts = 0;
+
+  const cancelledRunning = await json<JobView>('DELETE', `/api/gen/jobs/${runningJob.data.id}`);
+  expect(cancelledRunning.data.status).toBe('cancelled');
+  expect(comfy.interrupts).toBe(1);
+  expect(comfy.queuePosts).toHaveLength(0);
+  comfy.queueRunning = [];
+}, 30_000);
+
+test('慢提交跨过轮询周期也只提交一次(single-flight)', async () => {
+  comfy.submitDelayMs = 6_000;
+  try {
+    const { assetId } = await seedPromptWithImage();
+    const before = comfy.submitted.length;
+    const start = await json<JobView>('POST', `/api/gen/assets/${assetId}/i2v`);
+    expect(start.status).toBe(201);
+    await waitForSubmit(before);
+    // 提交响应还挂着的时候,至少会有一个 5s tick 触发。
+    await sleep(7_000);
+    expect(comfy.submitted.length - before).toBe(1);
+  } finally {
+    comfy.submitDelayMs = 0;
+  }
+}, 30_000);
 
 test('/gen/status 反映可达性与活跃任务数', async () => {
   const res = await json<{ comfyReachable: boolean; activeJobs: number }>('GET', '/api/gen/status');
