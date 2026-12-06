@@ -20,8 +20,8 @@ RUN pnpm --filter @prompt-forge/shared build \
     && pnpm --filter @prompt-forge/web build
 
 # ---- Runtime stage ----
-FROM nginx:stable-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:stable-alpine AS runtime
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
-EXPOSE 80
+EXPOSE 8080
 CMD ["nginx", "-g", "daemon off;"]

@@ -182,8 +182,14 @@ docker compose up -d --build
 # 访问 http://<服务器IP>:8080
 ```
 
-- `api` 容器：`PORT=3200`、`FORGE_HOST=0.0.0.0`，带 `/api/health` 健康检查；数据在命名卷 `api-data`。
-- `web` 容器：nginx 托管静态文件，并反代 `/api` 到 `api:3200`；等 api healthy 后启动。
+- `api` 容器：`PORT=3200`、`FORGE_HOST=0.0.0.0`，带 `/api/health` 健康检查；以非 root 的 `node` 用户运行，数据在命名卷 `api-data`。
+- `web` 容器：unprivileged nginx（容器内 8080，非 root），托管静态文件并反代 `/api` 到 `api:3200`；等 api healthy 后启动。
+- **从旧版本升级**：旧数据卷是 root 创建的，而 api 现在以 `node` 运行。先修一次所有权再启动：
+
+```bash
+docker compose run --rm --user root api chown -R node:node /app/apps/api/data
+docker compose up -d
+```
 - 可选 Ollama：`docker compose --profile ollama up -d`，provider baseUrl 填 `http://ollama:11434/v1`。
 - 升级：`docker compose build && docker compose up -d`。
 - 备份（建议先停 api，避免 WAL 快照不一致）：
