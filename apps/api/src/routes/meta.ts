@@ -11,6 +11,12 @@ import { parsePromptInput } from '../validation.js';
 import { storagePathToFs } from '../uploads.js';
 
 const SAFE_STORAGE_PATH = /^[a-zA-Z0-9._/-]+$/;
+// Bounds checked before touching any entry's (decompressed) payload: the raw
+// 500mb body cap alone still allows a tiny zip to expand into many GB.
+const MAX_IMPORT_ENTRIES = 5_000;
+const MAX_IMPORT_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 32 * 1024 * 1024;
+const ASSET_KINDS: AssetKind[] = ['image', 'audio', 'video', 'file'];
 
 interface ExportManifest {
   app: string;
@@ -92,9 +98,33 @@ export function createImportRouter(
     } catch {
       throw new Error('invalid archive');
     }
+
+    // Validate the central directory first: entry count and declared
+    // (uncompressed) sizes are known without inflating anything.
+    let entries: AdmZip.IZipEntry[];
+    try {
+      entries = zip.getEntries();
+    } catch {
+      throw new Error('invalid archive');
+    }
+    if (entries.length > MAX_IMPORT_ENTRIES) {
+      throw new Error(`archive has too many entries (max ${MAX_IMPORT_ENTRIES})`);
+    }
+    let declaredBytes = 0;
+    for (const entry of entries) {
+      if (entry.isDirectory) continue;
+      declaredBytes += entry.header.size;
+      if (declaredBytes > MAX_IMPORT_UNCOMPRESSED_BYTES) {
+        throw new Error('archive expands beyond the import size limit');
+      }
+    }
+
     const manifestEntry = zip.getEntry('manifest.json');
     if (!manifestEntry) {
       throw new Error('invalid archive: manifest.json missing');
+    }
+    if (manifestEntry.header.size > MAX_MANIFEST_BYTES) {
+      throw new Error('invalid archive: manifest.json is too large');
     }
     const manifest = JSON.parse(manifestEntry.getData().toString('utf8')) as ExportManifest;
     if (!Array.isArray(manifest.prompts)) {
@@ -105,42 +135,79 @@ export function createImportRouter(
     let imported = 0;
     let skipped = 0;
     let assets = 0;
+    const createdPromptIds: string[] = [];
+    const writtenFiles: string[] = [];
 
-    for (const p of manifest.prompts) {
-      const parsed = parsePromptInput(p);
-      if (!parsed.ok || !parsed.value) {
-        skipped++;
-        continue;
-      }
-      const created = repo.create(parsed.value);
-      imported++;
-
-      for (const asset of manifestAssets) {
-        if (asset.promptId !== p.id) continue;
-        if (!SAFE_STORAGE_PATH.test(asset.storagePath)) {
+    try {
+      for (const p of manifest.prompts) {
+        const parsed = parsePromptInput(p);
+        if (!parsed.ok || !parsed.value) {
           skipped++;
           continue;
         }
-        const entry = zip.getEntry(asset.storagePath);
-        if (!entry) {
-          skipped++;
-          continue;
+        const created = repo.create(parsed.value);
+        imported++;
+        createdPromptIds.push(created.id);
+
+        for (const asset of manifestAssets) {
+          if (asset.promptId !== p.id) continue;
+          if (!SAFE_STORAGE_PATH.test(asset.storagePath)) {
+            skipped++;
+            continue;
+          }
+          const entry = zip.getEntry(asset.storagePath);
+          if (!entry || entry.isDirectory) {
+            skipped++;
+            continue;
+          }
+          const newAssetId = randomUUID();
+          const newStoragePath = `${created.id}/${newAssetId}${path.extname(asset.storagePath)}`;
+          const dest = storagePathToFs(uploadsDir, newStoragePath);
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, entry.getData());
+          writtenFiles.push(dest);
+          const kind = ASSET_KINDS.includes(asset.kind as AssetKind)
+            ? (asset.kind as AssetKind)
+            : 'file';
+          const metadata =
+            asset.metadata && typeof asset.metadata === 'object' && !Array.isArray(asset.metadata)
+              ? asset.metadata
+              : {};
+          assetRepo.create({
+            promptId: created.id,
+            kind,
+            fileName:
+              typeof asset.fileName === 'string' && asset.fileName.trim()
+                ? asset.fileName
+                : path.basename(asset.storagePath),
+            storagePath: newStoragePath,
+            metadata,
+            sortOrder:
+              typeof asset.sortOrder === 'number' && Number.isFinite(asset.sortOrder)
+                ? asset.sortOrder
+                : 0,
+          });
+          assets++;
         }
-        const newAssetId = randomUUID();
-        const newStoragePath = `${created.id}/${newAssetId}${path.extname(asset.storagePath)}`;
-        const dest = storagePathToFs(uploadsDir, newStoragePath);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, entry.getData());
-        assetRepo.create({
-          promptId: created.id,
-          kind: asset.kind as AssetKind,
-          fileName: asset.fileName,
-          storagePath: newStoragePath,
-          metadata: asset.metadata,
-          sortOrder: asset.sortOrder,
-        });
-        assets++;
       }
+    } catch (e) {
+      // Files are written as we go; a mid-import failure must not leave a
+      // half-imported prompt or orphaned bytes behind.
+      for (const file of writtenFiles) {
+        try {
+          fs.rmSync(file, { force: true });
+        } catch {
+          /* best effort */
+        }
+      }
+      for (const id of createdPromptIds) {
+        try {
+          repo.delete(id);
+        } catch {
+          /* best effort */
+        }
+      }
+      throw e;
     }
 
     return { imported, skipped, assets };

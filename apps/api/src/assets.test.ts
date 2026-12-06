@@ -92,6 +92,38 @@ test('upload, list, and serve asset files', async () => {
   expect(fileRes.headers.get('content-type')).toContain('image/png');
 });
 
+test('资产响应禁止嗅探;非媒体类型强制下载', async () => {
+  const id = await createPrompt('AssetSecurityPrompt');
+  const form = new FormData();
+  form.append(
+    'files',
+    new File([Buffer.from('<script>alert(1)</script>')], 'evil.html', { type: 'text/html' }),
+  );
+  form.append('files', new File([PNG], 'safe.png', { type: 'image/png' }));
+  const uploadRes = await fetch(`${base}/api/prompts/${id}/assets`, {
+    method: 'POST',
+    body: form,
+  });
+  expect(uploadRes.status).toBe(201);
+  const assets = (await uploadRes.json()) as { id: string; fileName: string }[];
+  const evil = assets.find((a) => a.fileName === 'evil.html')!;
+  const safe = assets.find((a) => a.fileName === 'safe.png')!;
+
+  const evilRes = await fetch(`${base}/api/assets/${evil.id}/file`);
+  expect(evilRes.status).toBe(200);
+  expect(evilRes.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(evilRes.headers.get('content-type')).toBe('application/octet-stream');
+  expect(evilRes.headers.get('content-disposition')).toContain('attachment');
+  await evilRes.arrayBuffer();
+
+  const safeRes = await fetch(`${base}/api/assets/${safe.id}/file`);
+  expect(safeRes.status).toBe(200);
+  expect(safeRes.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(safeRes.headers.get('content-type')).toContain('image/png');
+  expect(safeRes.headers.get('content-disposition')).toBeNull();
+  await safeRes.arrayBuffer();
+});
+
 test('render with promptId returns assets', async () => {
   const id = await createPrompt('AssetRenderPrompt');
   const form = new FormData();

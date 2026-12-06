@@ -133,6 +133,80 @@ test('json import still works and accepts a plain array', async () => {
   expect(arrayData.imported).toBe(1);
 });
 
+test('zip import 跳过非法 storagePath,未知 kind 落为 file', async () => {
+  const now = new Date().toISOString();
+  const zip = new AdmZip();
+  zip.addFile(
+    'manifest.json',
+    Buffer.from(
+      JSON.stringify({
+        app: 'prompt-forge',
+        version: 2,
+        exportedAt: now,
+        prompts: [
+          {
+            id: 'orig',
+            title: 'UnsafeImport',
+            content: 'x',
+            category: 'general',
+            tags: [],
+            variables: [],
+            isFavorite: false,
+            createdAt: now,
+            updatedAt: now,
+            type: 'multimodal',
+            parameters: {},
+            variablePools: {},
+          },
+        ],
+        assets: [
+          {
+            id: 'bad',
+            promptId: 'orig',
+            kind: 'evil',
+            fileName: 'bad.bin',
+            storagePath: 'orig/..\\bad.bin',
+            metadata: {},
+            sortOrder: 0,
+            createdAt: now,
+          },
+          {
+            id: 'ok',
+            promptId: 'orig',
+            kind: 'evil',
+            fileName: 'ok.bin',
+            storagePath: 'orig/ok.bin',
+            metadata: {},
+            sortOrder: 0,
+            createdAt: now,
+          },
+        ],
+      }),
+    ),
+  );
+  zip.addFile('orig/ok.bin', Buffer.from('hello'));
+
+  const importRes = await fetch(`${base}/api/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip' },
+    body: zip.toBuffer(),
+  });
+  expect(importRes.status).toBe(201);
+  const result = (await importRes.json()) as {
+    imported: number;
+    skipped: number;
+    assets: number;
+  };
+  expect(result).toMatchObject({ imported: 1, skipped: 1, assets: 1 });
+
+  const list = await json<{ id: string }[]>('GET', '/api/prompts?q=UnsafeImport');
+  const assets = await json<{ kind: string }[]>(
+    'GET',
+    `/api/prompts/${list.data[0].id}/assets`,
+  );
+  expect(assets.data[0].kind).toBe('file');
+});
+
 test('invalid zip is rejected', async () => {
   const importRes = await fetch(`${base}/api/import`, {
     method: 'POST',
@@ -141,3 +215,4 @@ test('invalid zip is rejected', async () => {
   });
   expect(importRes.status).toBe(400);
 });
+

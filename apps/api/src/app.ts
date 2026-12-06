@@ -47,6 +47,12 @@ export function createApp(deps: { fetchImpl?: typeof fetch } = {}) {
   app.locals.uploadsDir = uploadsDir;
 
   app.use(express.json({ limit: '20mb' }));
+  // All API responses are JSON or files we control; never let IE/Chrome sniff
+  // a different type (uploads can carry arbitrary extensions).
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', time: new Date().toISOString() });
