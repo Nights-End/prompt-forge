@@ -1129,6 +1129,104 @@ test('function calling: tool_call triggers search and second round', async () =>
   expect(roles).toContain('assistant');
 });
 
+test('tool 轮第二轮失败时整轮回滚,不留 assistant/tool 残行', async () => {
+  configureLocal();
+  saveSearchConfig({ provider: 'tavily', apiKey: 'test-key' });
+  process.env.PF_SEARCH_API_KEY = 'test-key';
+
+  const { data: conv } = await createConversation({ providerId: 'local' });
+  await request('PUT', `${base}/api/workshop/conversations/${conv.id}`, {
+    enableSearch: true,
+  });
+
+  const encoder = new TextEncoder();
+  const round1Stream = new ReadableStream({
+    start(controller) {
+      const chunk = JSON.stringify({
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_fail',
+                  type: 'function',
+                  function: { name: 'search_web', arguments: '{"query":"x"}' },
+                },
+              ],
+            },
+            finish_reason: 'tool_calls',
+          },
+        ],
+      });
+      controller.enqueue(encoder.encode(`data: ${chunk}\n\n`));
+      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  });
+
+  mockFetch
+    .mockResolvedValueOnce(
+      new Response(round1Stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      }),
+    )
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ results: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    .mockResolvedValueOnce(new Response('upstream down', { status: 500 }));
+
+  const events = await chat(conv.id, { content: 'x' });
+  expect(events.at(-1)?.type).toBe('error');
+  // user + assistant(tool_calls) + tool must all be gone, not just the user.
+  expect(repo.listMessages(conv.id)).toHaveLength(0);
+});
+
+test('同一会话并发 chat/undo/delete 返回 409,完成后释放', async () => {
+  configureLocal();
+  const { data: conv } = await createConversation({ providerId: 'local' });
+
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  mockFetch.mockImplementationOnce(async () => {
+    await gate;
+    return sseUpstream(['ok']);
+  });
+
+  const first = chat(conv.id, { content: 'first' });
+  await waitFor(() => mockFetch.mock.calls.length >= 1);
+
+  const second = await request('POST', `${base}/api/workshop/conversations/${conv.id}/chat`, {
+    content: 'second',
+  });
+  expect(second.status).toBe(409);
+
+  const undo = await request('POST', `${base}/api/workshop/conversations/${conv.id}/undo`, {});
+  expect(undo.status).toBe(409);
+
+  const del = await request('DELETE', `${base}/api/workshop/conversations/${conv.id}`);
+  expect(del.status).toBe(409);
+
+  release();
+  const events = await first;
+  expect(events.at(-1)?.type).toBe('done');
+  expect(repo.listMessages(conv.id)).toHaveLength(2);
+
+  // Lock is released once the response finishes.
+  let after = await request('POST', `${base}/api/workshop/conversations/${conv.id}/undo`, {});
+  for (let i = 0; i < 50 && after.status === 409; i += 1) {
+    await new Promise((r) => setTimeout(r, 20));
+    after = await request('POST', `${base}/api/workshop/conversations/${conv.id}/undo`, {});
+  }
+  expect(after.status).toBe(200);
+});
+
 test('function calling without search_web tool name does not trigger search', async () => {
   configureLocal();
   const { data: conv } = await createConversation({ providerId: 'local' });

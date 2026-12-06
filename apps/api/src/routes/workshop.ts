@@ -144,6 +144,18 @@ export function createWorkshopRouter(
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
   let config = deps.workshopConfig;
 
+  // One chat run per conversation at a time. Two interleaved runs build history
+  // from the same snapshot and roll back by id, so one run's failure could
+  // delete rows the other just wrote. Undo/delete consult this too.
+  const activeChats = new Set<string>();
+  function releaseChatOnFinish(res: Response, conversationId: string): void {
+    const release = () => {
+      activeChats.delete(conversationId);
+    };
+    res.on('close', release);
+    res.on('finish', release);
+  }
+
   function mergedPresets(): Preset[] {
     return getMergedPresets(config);
   }
@@ -401,6 +413,10 @@ export function createWorkshopRouter(
   });
 
   router.delete('/conversations/:id', (req, res) => {
+    if (activeChats.has(req.params.id)) {
+      res.status(409).json({ error: 'a chat is running in this conversation' });
+      return;
+    }
     const ok = repo.delete(req.params.id);
     if (!ok) {
       res.status(404).json({ error: 'not found' });
@@ -410,6 +426,10 @@ export function createWorkshopRouter(
   });
 
   router.post('/conversations/:id/undo', (req, res) => {
+    if (activeChats.has(req.params.id)) {
+      res.status(409).json({ error: 'a chat is running in this conversation' });
+      return;
+    }
     const conversation = repo.getById(req.params.id);
     if (!conversation) {
       res.status(404).json({ error: 'not found' });
@@ -543,6 +563,13 @@ export function createWorkshopRouter(
       return;
     }
 
+    if (activeChats.has(conversation.id)) {
+      res.status(409).json({ error: 'a chat is already running in this conversation' });
+      return;
+    }
+    activeChats.add(conversation.id);
+    releaseChatOnFinish(res, conversation.id);
+
     const upstream = resolveUpstream(conversation.providerId as ProviderId);
     if (!upstream.ok) {
       res.status(400).json({ error: upstream.error });
@@ -668,16 +695,20 @@ export function createWorkshopRouter(
     }
 
     res.off('close', abortOnClose);
-    const cleanupRolledBack: (() => void)[] = [];
+    // Every message this request appends is tracked here so any failure path
+    // rolls back the *whole* turn. Before, tool rounds appended assistant/tool
+    // rows that only got removed on client disconnect, leaving orphan
+    // `[Web search result]` history when the second round failed.
+    const appendedIds: string[] = [appendedUser.id];
+    const rollback = () => {
+      for (const id of appendedIds.splice(0).reverse()) repo.deleteMessage(id);
+    };
 
     const onClose = () => {
       if (done) return;
       done = true;
       controller.abort();
-      repo.deleteMessage(appendedUser.id);
-      for (const cleanup of cleanupRolledBack.reverse()) {
-        cleanup();
-      }
+      rollback();
     };
     res.on('close', onClose);
     if (res.destroyed) onClose();
@@ -721,25 +752,27 @@ export function createWorkshopRouter(
         fetchImpl,
         controller.signal,
         searchToolDef,
-        { res, repo, conversationId: conversation.id, appendedUser, cleanupRolledBack },
+        { res, repo, conversationId: conversation.id, appendedIds },
       );
 
       if (result.error) {
         if (!done) {
           done = true;
-          repo.deleteMessage(appendedUser.id);
+          rollback();
         }
         sendEvent(res, { type: 'error', message: result.error });
         res.end();
         return;
       }
 
-      done = true;
       const fullText = result.text ?? '';
       const model = result.model ?? upstream.value.model;
 
       if (!fullText) {
-        repo.deleteMessage(appendedUser.id);
+        if (!done) {
+          done = true;
+          rollback();
+        }
         sendEvent(res, { type: 'error', message: 'upstream returned an empty response' });
         res.end();
         return;
@@ -748,17 +781,24 @@ export function createWorkshopRouter(
       try {
         repo.appendMessage(conversation.id, 'assistant', fullText);
       } catch {
+        if (!done) {
+          done = true;
+          rollback();
+        }
         sendEvent(res, { type: 'error', message: 'failed to persist assistant reply' });
         res.end();
         return;
       }
 
+      // The turn is now committed; onClose must not undo it.
+      done = true;
+      appendedIds.length = 0;
       sendEvent(res, { type: 'done', content: fullText, model });
       res.end();
     } catch (e) {
       if (!done) {
         done = true;
-        repo.deleteMessage(appendedUser.id);
+        rollback();
       }
       if (!res.writableEnded && !res.destroyed) {
         const message =
@@ -1035,8 +1075,8 @@ interface ChatContext {
   res: Response;
   repo: ConversationRepository;
   conversationId: string;
-  appendedUser: ConversationMessage;
-  cleanupRolledBack: (() => void)[];
+  /** Ids of every message appended by this request, in insertion order. */
+  appendedIds: string[];
 }
 
 async function doChat(
@@ -1196,17 +1236,11 @@ async function doChat(
     }
 
     const toolCallContent = fullText || '';
-    ctx.repo.appendMessage(ctx.conversationId, 'assistant', toolCallContent, null);
-    const tcMsg = ctx.repo.listRecentMessages(ctx.conversationId, 1)[0];
-    if (tcMsg) {
-      ctx.cleanupRolledBack.push(() => ctx.repo.deleteMessage(tcMsg.id));
-    }
+    const tcMsg = ctx.repo.appendMessage(ctx.conversationId, 'assistant', toolCallContent, null);
+    ctx.appendedIds.push(tcMsg.id);
     for (const tr of toolResults) {
-      ctx.repo.appendMessage(ctx.conversationId, 'tool', tr.content);
-      const msg = ctx.repo.listRecentMessages(ctx.conversationId, 1)[0];
-      if (msg) {
-        ctx.cleanupRolledBack.push(() => ctx.repo.deleteMessage(msg.id));
-      }
+      const msg = ctx.repo.appendMessage(ctx.conversationId, 'tool', tr.content);
+      ctx.appendedIds.push(msg.id);
     }
 
     const followUpMessages = [
@@ -1299,8 +1333,6 @@ async function doChat(
         sendEvent(ctx.res, { type: 'chunk', text: ft });
       }
     }
-
-    ctx.cleanupRolledBack.length = 0;
 
     return { text: followText || fullText, model };
   }
