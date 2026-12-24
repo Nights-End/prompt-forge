@@ -80,13 +80,17 @@ export default function ListPage() {
 
   const restoreScroll = useCallback(() => {
     if (scrollRestoreScheduled.current) return;
-    scrollRestoreScheduled.current = true;
     const target = restoredScrollY.current;
     if (target <= 0) return;
+    scrollRestoreScheduled.current = true;
     let frames = 0;
     const step = () => {
       window.scrollTo(0, target);
-      if (Math.abs(window.scrollY - target) <= 2) return;
+      if (Math.abs(window.scrollY - target) <= 2) {
+        // 恢复完成即失效:后续静默刷新的兜底不再把滚动拉回这个旧位置。
+        restoredScrollY.current = 0;
+        return;
+      }
       // 目标超过当前文档高度时浏览器会夹住;重试几帧等列表布局完成。
       if (++frames >= SCROLL_RESTORE_MAX_FRAMES) return;
       requestAnimationFrame(step);
@@ -273,10 +277,31 @@ export default function ListPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [previewUrl]);
 
+  // 删除后不走整页重载:load() 会把已加载的几百条截回第一页,
+  // 文档骤矮,浏览器把滚动位置夹回固定处,表现为每删一条跳一次。
+  // 从已加载列表移除即可:滚动不动,后续条目上移;删得多时
+  // sentinel 仍在视口内会自动补页,offset 基于剩余条数,与服务器一致。
+  function removePromptsLocally(ids: string[]) {
+    const idSet = new Set(ids);
+    const remaining = prompts.filter((p) => !idSet.has(p.id));
+    setPrompts(remaining);
+    setAssetMap((prev) => {
+      const next = { ...prev };
+      for (const id of idSet) delete next[id];
+      return next;
+    });
+    loadedCount.current = remaining.length;
+  }
+
   async function handleDelete(id: string) {
     if (!confirm('删除这条提示词？')) return;
-    await api.deletePrompt(id);
-    load();
+    try {
+      await api.deletePrompt(id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '删除失败');
+      return;
+    }
+    removePromptsLocally([id]);
   }
 
   function toggleSelect(id: string) {
@@ -310,8 +335,10 @@ export default function ListPage() {
     if (failed > 0) {
       setError(`${ids.length - failed} 条已删除,${failed} 条删除失败`);
     }
+    removePromptsLocally(
+      ids.filter((_, i) => results[i].status === 'fulfilled'),
+    );
     exitSelectMode();
-    load();
   }
 
   async function handleExport() {
