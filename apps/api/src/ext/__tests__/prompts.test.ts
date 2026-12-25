@@ -217,6 +217,73 @@ test('bad input is rejected', async () => {
   expect((await ingest({ dedupeKey: 'k'.repeat(201), content: 'x' })).status).toBe(400);
 });
 
+test('a new key with the same content merges into the existing prompt instead of creating a second', async () => {
+  const first = await ingest({ dedupeKey: 'chat-2|20|1', content: 'same prompt, new key' }, [IMG_A]);
+  expect(first.status).toBe(201);
+
+  const before = await countPrompts();
+  const second = await ingest(
+    { dedupeKey: 'chat-2|21|1', content: 'same prompt, new key', genParams: { seed: '42' } },
+    [{ bytes: PNG_B, name: 'b.png' }],
+  );
+
+  expect(second.status).toBe(200);
+  expect(second.data.status).toBe('merged');
+  expect(second.data.prompt?.id).toBe(first.data.prompt?.id);
+  expect(second.data.assetsAdded).toBe(1);
+  expect(await countPrompts()).toBe(before);
+
+  const assets = await assetsOf(first.data.prompt!.id);
+  expect(assets).toHaveLength(2);
+  expect((assets[1]?.metadata?.genParams as Record<string, unknown> | undefined)?.seed).toBe('42');
+
+  // 新键已记进 ledger:重放走 deduped,不再多挂图
+  const third = await ingest(
+    { dedupeKey: 'chat-2|21|1', content: 'same prompt, new key' },
+    [{ bytes: PNG_B, name: 'b.png' }],
+  );
+  expect(third.status).toBe(200);
+  expect(third.data.status).toBe('deduped');
+  expect(third.data.assetsAdded).toBe(0);
+});
+
+test('same content as a prompt that never came through /api/ext still merges', async () => {
+  const created = await fetch(`${base}/api/prompts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'manual entry', content: 'hand written prompt' }),
+  });
+  expect(created.status).toBe(201);
+  const manual = (await created.json()) as { id: string };
+
+  const before = await countPrompts();
+  const res = await ingest(
+    { dedupeKey: 'chat-2|22|1', content: 'hand written prompt' },
+    [IMG_A],
+  );
+  expect(res.status).toBe(200);
+  expect(res.data.status).toBe('merged');
+  expect(res.data.prompt?.id).toBe(manual.id);
+  expect(res.data.prompt?.type).toBe('multimodal');
+  expect(await countPrompts()).toBe(before);
+  expect(await assetsOf(manual.id)).toHaveLength(1);
+});
+
+test('a text prompt that later gets an image is promoted to multimodal', async () => {
+  const textOnly = await ingest({ dedupeKey: 'chat-2|23|1', content: 'prompt first, image later' });
+  expect(textOnly.status).toBe(201);
+  expect(textOnly.data.prompt?.type).toBe('text');
+
+  const withImage = await ingest(
+    { dedupeKey: 'chat-2|24|1', content: 'prompt first, image later' },
+    [IMG_A],
+  );
+  expect(withImage.status).toBe(200);
+  expect(withImage.data.status).toBe('merged');
+  expect(withImage.data.prompt?.id).toBe(textOnly.data.prompt?.id);
+  expect(withImage.data.prompt?.type).toBe('multimodal');
+});
+
 test('deleting the prompt also drops its ledger row, so the key can be reused', async () => {
   const meta = { dedupeKey: 'chat-1|17|1', content: 'deleted then resent' };
   const first = await ingest(meta, [IMG_A]);

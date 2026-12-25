@@ -3,7 +3,7 @@ import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { AssetKind, PromptParameters } from '@prompt-forge/shared';
+import type { AssetKind, Prompt, PromptParameters } from '@prompt-forge/shared';
 import { sanitizePromptParameters } from '@prompt-forge/shared';
 import type { PromptRepository } from '../db/prompts.js';
 import type { AssetRepository } from '../db/assets.js';
@@ -108,6 +108,27 @@ function attachImages(
 }
 
 /**
+ * 同正文归并的兜底查找:ledger 里没有对应行(手工建的、导入的、迁移来的条目
+ * 都不在 ext_dedupe 里)时,按归一化正文的 hash 扫一遍库。条数上千,开销可忽略。
+ */
+function findPromptByContent(repo: PromptRepository, hash: string): Prompt | null {
+  for (const p of repo.list({})) {
+    if (contentHash(p.content) === hash) return p;
+  }
+  return null;
+}
+
+/** 纯文字条目后来补上了图 → 升成 multimodal(列表按 type 渲染,不升会错位)。 */
+function promoteIfGainedImages(
+  repo: PromptRepository,
+  prompt: Prompt,
+  assetsAdded: number,
+): Prompt {
+  if (assetsAdded <= 0 || prompt.type !== 'text') return prompt;
+  return repo.update(prompt.id, { type: 'multimodal' }) ?? prompt;
+}
+
+/**
  * POST /api/ext/prompts — one request carries the prompt and, optionally, the
  * images generated from it.
  *
@@ -116,6 +137,10 @@ function attachImages(
  * reuses that prompt; only new images are attached. The handler is fully
  * synchronous, so the lookup and the write cannot interleave with another
  * request — no transaction is needed to keep the ledger honest.
+ *
+ * 同正文归并:一个没记过的键,只要正文(归一化后的 sha256)和库里已有条目相同,
+ * 就挂到那条上并把新键记进 ledger,不另建条目 —— 同一条提示词在不同消息/行
+ * 重新生成时,图都归到同一条下。
  */
 export function createExtRouter(
   repo: PromptRepository,
@@ -198,8 +223,30 @@ export function createExtRouter(
           uploadsDir,
           genParams,
         );
-        res.status(200).json({ status: 'deduped', prompt: existingPrompt, ...attached });
+        const promptOut = promoteIfGainedImages(repo, existingPrompt, attached.assetsAdded);
+        res.status(200).json({ status: 'deduped', prompt: promptOut, ...attached });
         return;
+      }
+
+      // 同正文归并:键是新的,但正文在库里已有同一条 → 图挂过去,新键记进 ledger。
+      // 先查 ledger(ext 进来的条目都有),查不到再扫全库(手工/导入/迁移的条目)。
+      if (!recorded) {
+        let mergeTarget: Prompt | null = null;
+        const byContent = dedupeRepo.getByContentHash(hash);
+        if (byContent) mergeTarget = repo.getById(byContent.promptId);
+        if (!mergeTarget) mergeTarget = findPromptByContent(repo, hash);
+        if (mergeTarget) {
+          dedupeRepo.insert({
+            dedupeKey,
+            contentHash: hash,
+            promptId: mergeTarget.id,
+            createdAt: new Date().toISOString(),
+          });
+          const attached = attachImages(mergeTarget.id, files, assetRepo, uploadsDir, genParams);
+          const promptOut = promoteIfGainedImages(repo, mergeTarget, attached.assetsAdded);
+          res.status(200).json({ status: 'merged', prompt: promptOut, ...attached });
+          return;
+        }
       }
 
       const parsed = parsePromptInput({
