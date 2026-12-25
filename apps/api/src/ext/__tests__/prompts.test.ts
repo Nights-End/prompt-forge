@@ -284,6 +284,68 @@ test('a text prompt that later gets an image is promoted to multimodal', async (
   expect(withImage.data.prompt?.type).toBe('multimodal');
 });
 
+test('a ledger row whose prompt was edited does not attract the merge', async () => {
+  const first = await ingest({ dedupeKey: 'chat-3|30|1', content: 'stale ledger body' }, [IMG_A]);
+  expect(first.status).toBe(201);
+
+  // 界面改正文:PUT 不回写 ext_dedupe.contentHash
+  const put = await fetch(`${base}/api/prompts/${first.data.prompt!.id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'renamed', content: 'changed after ingest' }),
+  });
+  expect(put.status).toBe(200);
+
+  const before = await countPrompts();
+  const res = await ingest(
+    { dedupeKey: 'chat-3|31|1', content: 'stale ledger body' },
+    [{ bytes: PNG_B, name: 'b.png' }],
+  );
+  // 被改过的那条正文已不是这段 → 不能挂过去,应新建
+  expect(res.status).toBe(201);
+  expect(res.data.status).toBe('created');
+  expect(res.data.prompt?.id).not.toBe(first.data.prompt?.id);
+  expect(await countPrompts()).toBe(before + 1);
+  expect(await assetsOf(first.data.prompt!.id)).toHaveLength(1);
+});
+
+test('same-content prompts: both lookup paths merge into the oldest entry', async () => {
+  const mk = async (title: string) => {
+    const r = await fetch(`${base}/api/prompts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, content: 'duplicated legacy body' }),
+    });
+    return ((await r.json()) as { id: string }).id;
+  };
+  const older = await mk('dup older');
+  await new Promise((r) => setTimeout(r, 5));
+  const newer = await mk('dup newer');
+
+  const res = await ingest(
+    { dedupeKey: 'chat-3|32|1', content: 'duplicated legacy body' },
+    [IMG_A],
+  );
+  expect(res.status).toBe(200);
+  expect(res.data.status).toBe('merged');
+  expect(res.data.prompt?.id).toBe(older);
+  expect(await assetsOf(older)).toHaveLength(1);
+  expect(await assetsOf(newer)).toHaveLength(0);
+});
+
+test('deduped replay with an image also promotes a text prompt to multimodal', async () => {
+  const key = 'chat-3|33|1';
+  const textOnly = await ingest({ dedupeKey: key, content: 'same key text then image' });
+  expect(textOnly.status).toBe(201);
+  expect(textOnly.data.prompt?.type).toBe('text');
+
+  const withImage = await ingest({ dedupeKey: key, content: 'same key text then image' }, [IMG_A]);
+  expect(withImage.status).toBe(200);
+  expect(withImage.data.status).toBe('deduped');
+  expect(withImage.data.prompt?.type).toBe('multimodal');
+  expect(withImage.data.assetsAdded).toBe(1);
+});
+
 test('deleting the prompt also drops its ledger row, so the key can be reused', async () => {
   const meta = { dedupeKey: 'chat-1|17|1', content: 'deleted then resent' };
   const first = await ingest(meta, [IMG_A]);

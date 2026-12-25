@@ -112,10 +112,19 @@ function attachImages(
  * 都不在 ext_dedupe 里)时,按归一化正文的 hash 扫一遍库。条数上千,开销可忽略。
  */
 function findPromptByContent(repo: PromptRepository, hash: string): Prompt | null {
+  // 与 ledger 路同口径:同正文有多条时取最早那条(ledger 是 ORDER BY createdAt ASC)。
+  let hit: Prompt | null = null;
   for (const p of repo.list({})) {
-    if (contentHash(p.content) === hash) return p;
+    if (contentHash(p.content) !== hash) continue;
+    if (
+      !hit ||
+      p.createdAt < hit.createdAt ||
+      (p.createdAt === hit.createdAt && p.id < hit.id)
+    ) {
+      hit = p;
+    }
   }
-  return null;
+  return hit;
 }
 
 /** 纯文字条目后来补上了图 → 升成 multimodal(列表按 type 渲染,不升会错位)。 */
@@ -233,7 +242,12 @@ export function createExtRouter(
       if (!recorded) {
         let mergeTarget: Prompt | null = null;
         const byContent = dedupeRepo.getByContentHash(hash);
-        if (byContent) mergeTarget = repo.getById(byContent.promptId);
+        if (byContent) {
+          const candidate = repo.getById(byContent.promptId);
+          // ledger 的 contentHash 只在写入时记,界面改正文不回写 —— 目标正文已经
+          // 变了就不能拿它当同正文目标,交给下面的全库扫描按实际正文找。
+          if (candidate && contentHash(candidate.content) === hash) mergeTarget = candidate;
+        }
         if (!mergeTarget) mergeTarget = findPromptByContent(repo, hash);
         if (mergeTarget) {
           dedupeRepo.insert({
