@@ -258,9 +258,24 @@ export function migrateGenParamsFinal(db: Database.Database): void {
       try {
         parameters = JSON.parse(row.parameters) as unknown;
       } catch {
+        // 坏 JSON 的行也进存档(原文保留)——v15 删列后这是唯一副本。
+        archived.push({
+          promptId: row.id,
+          title: row.title,
+          parameters: row.parameters,
+          reason: 'parameters is not valid JSON',
+          archivedAt,
+        });
         continue;
       }
       if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) {
+        archived.push({
+          promptId: row.id,
+          title: row.title,
+          parameters: row.parameters,
+          reason: 'parameters is not a JSON object',
+          archivedAt,
+        });
         continue;
       }
       const images = getImages.all(row.id) as { id: string; metadata: string }[];

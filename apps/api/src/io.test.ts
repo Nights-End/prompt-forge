@@ -216,3 +216,73 @@ test('invalid zip is rejected', async () => {
   expect(importRes.status).toBe(400);
 });
 
+test('zip 导入兼容旧版条目参数:数值转字符串落首图,首图已有 genParams 不覆盖', async () => {
+  // v14 之前的导出把生成参数放条目上,且旧 t2i 重生成写的 seed/steps/cfg
+  // 是数字。导入时:数值归一成字符串搬到首图;首图自带 genParams 时
+  // 条目级参数不覆盖它。
+  const now = new Date().toISOString();
+  const zip = new AdmZip();
+  const mkAsset = (id: string, promptId: string, metadata: Record<string, unknown>) => ({
+    id,
+    promptId,
+    kind: 'image',
+    fileName: `${id}.png`,
+    storagePath: `${promptId}/${id}.png`,
+    metadata,
+    sortOrder: 0,
+    createdAt: now,
+  });
+  const basePrompt = {
+    category: 'general',
+    tags: [],
+    variables: [],
+    isFavorite: false,
+    createdAt: now,
+    updatedAt: now,
+    type: 'multimodal',
+    variablePools: {},
+  };
+  zip.addFile(
+    'manifest.json',
+    Buffer.from(
+      JSON.stringify({
+        app: 'prompt-forge',
+        version: 2,
+        exportedAt: now,
+        prompts: [
+          { ...basePrompt, id: 'la', title: 'LegacyNumeric', content: 'x1', parameters: { seed: 1234, steps: 8, model: 'Krea2 X' } },
+          { ...basePrompt, id: 'lb', title: 'LegacyNoClobber', content: 'x2', parameters: { model: 'STALE' } },
+        ],
+        assets: [mkAsset('ia', 'la', {}), mkAsset('ib', 'lb', { genParams: { model: 'KEEP ME' } })],
+      }),
+    ),
+  );
+  zip.addFile('la/ia.png', PNG);
+  zip.addFile('lb/ib.png', PNG);
+
+  const importRes = await fetch(`${base}/api/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip' },
+    body: zip.toBuffer(),
+  });
+  expect(importRes.status).toBe(201);
+
+  const qa = await json<{ id: string }[]>('GET', '/api/prompts?q=LegacyNumeric');
+  const assetsA = await json<{ metadata: Record<string, unknown> }[]>(
+    'GET',
+    `/api/prompts/${qa.data[0].id}/assets`,
+  );
+  expect(assetsA.data[0].metadata.genParams).toEqual({
+    seed: '1234',
+    steps: '8',
+    model: 'Krea2 X',
+  });
+
+  const qb = await json<{ id: string }[]>('GET', '/api/prompts?q=LegacyNoClobber');
+  const assetsB = await json<{ metadata: Record<string, unknown> }[]>(
+    'GET',
+    `/api/prompts/${qb.data[0].id}/assets`,
+  );
+  expect(assetsB.data[0].metadata.genParams).toEqual({ model: 'KEEP ME' });
+});
+

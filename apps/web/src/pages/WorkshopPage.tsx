@@ -11,7 +11,6 @@ import {
   type Conversation,
   type ConversationMessage,
   type Preset,
-  type PromptParameters,
 } from '@prompt-forge/shared';
 import type { FormImage, ProviderId, ProviderPublicSettings } from '../types';
 import { SearchIcon, CameraIcon } from '../components/icons';
@@ -428,8 +427,6 @@ export default function WorkshopPage() {
   );
   const [saveImages, setSaveImages] = useState<FormImage[]>([]);
   const saveFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [saveParams, setSaveParams] = useState<PromptParameters>({});
 
   const [images, setImages] = useState<string[]>([]);
   const [dragActive, setDragActive] = useState(false);
@@ -1147,7 +1144,6 @@ export default function WorkshopPage() {
       setSavedPrompt({ id: p.id, title: p.title });
       setCurrentPrompt('');
       setSaveImages([]);
-      setSaveParams({});
       setSaveOpen(false);
       setBanner(`已保存「${p.title}」，可前往提示词库查看`);
       setTimeout(() => setBanner(''), 3000);
@@ -1534,7 +1530,6 @@ export default function WorkshopPage() {
                     params: {},
                   })),
                 );
-                setSaveParams({});
               }}
             >
               保存为提示词
@@ -1642,11 +1637,6 @@ export default function WorkshopPage() {
                   )}
                 </div>
               </label>
-              {saveImages.length === 0 && (
-                <div className={styles.saveField}>
-                  <ParamEditor value={saveParams} onChange={setSaveParams} />
-                </div>
-              )}
               <div className={styles.saveField}>
                 <span>图片（可选，随提示词保存）</span>
                 <div className={styles.saveFileActions}>

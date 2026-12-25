@@ -136,6 +136,59 @@ test('v14→v15 升级:多图条目参数搬首图,零图与冲突参数进存�
   again.close();
 });
 
+test('v7 库全链升级:v8 搬单图,v14 收多图/零图,v15 删列', () => {
+  // 覆盖 v8 的 migrateGenParamsToAssets 数据语义(此前只在空库上路过):
+  // 造 v7 形态库(有 isDefault、无 variablePools/ext_dedupe/gen_jobs),
+  // 走 createDb 全链到 v15。
+  const dbPath = newDbPath();
+  process.env.DB_PATH = dbPath;
+  const db = createDb(); // 建满 v15
+  db.exec(`
+    ALTER TABLE prompts DROP COLUMN variablePools;
+    ALTER TABLE prompts ADD COLUMN parameters TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE prompts ADD COLUMN isDefault INTEGER NOT NULL DEFAULT 0;
+    DROP TABLE ext_dedupe;
+    DROP TABLE gen_jobs;
+  `);
+  db.pragma('user_version = 7');
+  // v7 形态没有 variablePools 列,用 v7 版插入语句
+  const now = new Date().toISOString();
+  const ins7 = db.prepare(
+    `INSERT INTO prompts
+       (id, title, content, category, tags, variables, isFavorite, type, parameters, createdAt, updatedAt)
+     VALUES (?, 'title', 'content', 'general', '[]', '[]', 0, 'multimodal', ?, ?, ?)`,
+  );
+  const P7 = (id: string, params: Record<string, string>) => ins7.run(id, JSON.stringify(params), now, now);
+  // p8:单图带参数 → v8 搬进那张图并清条目
+  P7('p8', { model: 'SDXL', steps: '30' });
+  insertAsset(db, 'a8', 'p8', {});
+  // p9:多图带参数 → v8 不动,v14 搬首图
+  P7('p9', { model: 'Flux' });
+  insertAsset(db, 'a9', 'p9', {});
+  insertAsset(db, 'a10', 'p9', {});
+  // p11:零图带参数 → v14 进存档
+  P7('p11', { model: 'Old' });
+  db.close();
+
+  process.env.DB_PATH = dbPath;
+  const upgraded = createDb();
+  expect(upgraded.pragma('user_version', { simple: true })).toBe(15);
+  const gp = (id: string) =>
+    JSON.parse(
+      (upgraded.prepare('SELECT metadata FROM assets WHERE id = ?').get(id) as { metadata: string }).metadata,
+    ).genParams;
+  expect(gp('a8')).toEqual({ model: 'SDXL', steps: '30' }); // v8 的功劳
+  expect(gp('a9')).toEqual({ model: 'Flux' }); // v14 的功劳
+  expect(gp('a10')).toBeUndefined();
+  const columns = upgraded.prepare('PRAGMA table_info(prompts)').all() as { name: string }[];
+  expect(columns.some((c) => c.name === 'parameters')).toBe(false);
+  expect(columns.some((c) => c.name === 'isDefault')).toBe(false);
+  const archivePath = path.join(path.dirname(dbPath), 'parameters-archive-v14.json');
+  const archived = JSON.parse(fs.readFileSync(archivePath, 'utf8')) as { promptId: string }[];
+  expect(archived.map((a) => a.promptId)).toEqual(['p11']);
+  upgraded.close();
+});
+
 test('空参数与纯文字 v13 库升级:无存档文件,条目原样保留', () => {
   const { dbPath, db } = makeV13Db();
   insertPrompt(db, 'p9', null);

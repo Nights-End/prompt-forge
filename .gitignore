@@ -34,6 +34,9 @@ apps/api/data/comfy.json
 # /api/ext boundary config (origin allow-list + token hash; never commit)
 apps/api/data/ext.json
 
+# v14 migration archive: prompt titles + generation params (never commit)
+apps/api/data/parameters-archive-v14.json
+
 # Plaintext shared token for the SillyTavern extension (never commit)
 apps/api/data/ext-token.txt
 

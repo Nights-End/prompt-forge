@@ -151,6 +151,7 @@ export function createImportRouter(
         createdPromptIds.push(created.id);
 
         let firstImageId: string | null = null;
+        let firstImageHasGenParams = false;
         for (const asset of manifestAssets) {
           if (asset.promptId !== p.id) continue;
           if (!SAFE_STORAGE_PATH.test(asset.storagePath)) {
@@ -175,7 +176,7 @@ export function createImportRouter(
             asset.metadata && typeof asset.metadata === 'object' && !Array.isArray(asset.metadata)
               ? asset.metadata
               : {};
-          assetRepo.create({
+          const stored = assetRepo.create({
             promptId: created.id,
             kind,
             fileName:
@@ -189,21 +190,38 @@ export function createImportRouter(
                 ? asset.sortOrder
                 : 0,
           });
-          if (kind === 'image' && firstImageId === null) firstImageId = newAssetId;
+          if (kind === 'image' && firstImageId === null) {
+            // repo.create 自己生成 id(返回值才是真实 id,newAssetId 只是
+            // storagePath 文件名),溯源必须用返回值。
+            firstImageId = stored.id;
+            // 首图自带 genParams 时条目级参数不覆盖它(与 v14 迁移同语义)。
+            firstImageHasGenParams =
+              typeof metadata.genParams !== 'undefined';
+          }
           assets++;
         }
 
         // v14 之前的导出把生成参数放在条目上;导入时搬到首张图,与 v14
-        // 迁移同语义。图已带 genParams 或条目无图时丢弃(无图条目的参数
+        // 迁移同语义。首图已带 genParams 或条目无图时丢弃(无图条目的参数
         // 描述的是那次未落图的生成,与"参数宿主是图"的设计一致)。
+        // 数值参数先归一成字符串再过 sanitize——旧 t2i 重生成写在条目级的
+        // seed/steps/cfg 是数字,直接 sanitize 会全部丢掉。
         const legacyParams = (p as { parameters?: unknown }).parameters;
         if (
           legacyParams &&
           typeof legacyParams === 'object' &&
           !Array.isArray(legacyParams) &&
-          firstImageId !== null
+          firstImageId !== null &&
+          !firstImageHasGenParams
         ) {
-          const sanitized = sanitizePromptParameters(legacyParams);
+          const normalized: Record<string, string> = {};
+          for (const [k, v] of Object.entries(
+            legacyParams as Record<string, unknown>,
+          )) {
+            if (typeof v === 'number' && Number.isFinite(v)) normalized[k] = String(v);
+            else if (typeof v === 'string') normalized[k] = v;
+          }
+          const sanitized = sanitizePromptParameters(normalized);
           if (Object.keys(sanitized).length > 0) {
             assetRepo.updateMetadata(firstImageId, { genParams: sanitized });
           }
