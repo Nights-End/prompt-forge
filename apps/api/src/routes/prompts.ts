@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { PromptRepository } from '../db/prompts.js';
 import type { AssetRepository } from '../db/assets.js';
 import type { AssetKind } from '@prompt-forge/shared';
+import { extractComfyGenParams } from '../pngparams.js';
 import {
   clampBatchCount,
   renderTemplate,
@@ -203,13 +204,28 @@ export function createPromptsRouter(
       fs.copyFileSync(file.path, dest);
       fs.unlinkSync(file.path);
 
+      const metadata: Record<string, unknown> = {
+        size: file.size,
+        mimeType: file.mimetype,
+      };
+      // 手动拖进来的 ComfyUI PNG 自带完整工作流 JSON:顺手解出参数
+      // 填进图级 genParams(解析失败静默,不影响上传;前端手填的参数
+      // 走 updateAssetGenParams,只在非空时 patch,不会覆盖这里的自动值)。
+      if (kindFromMime(file.mimetype) === 'image' && ext === '.png') {
+        try {
+          const gp = extractComfyGenParams(fs.readFileSync(dest));
+          if (gp) metadata.genParams = gp;
+        } catch {
+          // best-effort:读不了就不填
+        }
+      }
       created.push(
         assetRepo.create({
           promptId: prompt.id,
           kind: kindFromMime(file.mimetype),
           fileName: file.originalname,
           storagePath,
-          metadata: { size: file.size, mimeType: file.mimetype },
+          metadata,
         }),
       );
     }
