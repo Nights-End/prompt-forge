@@ -1128,7 +1128,8 @@ export default function WorkshopPage() {
           .map((t) => t.trim())
           .filter(Boolean),
         type: hasImages ? 'multimodal' : 'text',
-        parameters: hasImages ? {} : saveParams,
+        // 参数随图走(条目级 parameters 已废弃):无图保存时 saveParams
+        // 不再落库——参数的宿主是图,无图的提示词就是纯提示词。
       });
       if (hasImages) {
         const uploaded = await api.uploadAssets(

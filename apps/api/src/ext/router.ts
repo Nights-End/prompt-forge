@@ -3,7 +3,8 @@ import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { AssetKind } from '@prompt-forge/shared';
+import type { AssetKind, PromptParameters } from '@prompt-forge/shared';
+import { sanitizePromptParameters } from '@prompt-forge/shared';
 import type { PromptRepository } from '../db/prompts.js';
 import type { AssetRepository } from '../db/assets.js';
 import type { ExtDedupeRepository } from '../db/extDedupe.js';
@@ -42,12 +43,16 @@ function kindFromMime(mime: string): AssetKind {
  * Attaches images to a prompt, skipping any whose bytes are already attached
  * under that prompt. Never throws: the prompt row is the deliverable and an
  * image that cannot be stored is reportable, not fatal.
+ *
+ * genParams lives on each newly attached asset (metadata.genParams) — the
+ * same request's params describe that generation, one copy per image.
  */
 function attachImages(
   promptId: string,
   files: Express.Multer.File[],
   assetRepo: AssetRepository,
   uploadsDir: string,
+  genParams?: PromptParameters,
 ): { assetsAdded: number; assetsSkipped: number; warnings?: string[] } {
   const seen = new Set<string>();
   for (const asset of assetRepo.listByPrompt(promptId)) {
@@ -73,17 +78,21 @@ function attachImages(
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.copyFileSync(file.path, dest);
 
+      const metadata: Record<string, unknown> = {
+        size: file.size,
+        mimeType: file.mimetype,
+        imageHash,
+        source: SOURCE,
+      };
+      if (genParams && Object.keys(genParams).length > 0) {
+        metadata.genParams = genParams;
+      }
       assetRepo.create({
         promptId,
         kind: kindFromMime(file.mimetype),
         fileName: file.originalname,
         storagePath,
-        metadata: {
-          size: file.size,
-          mimeType: file.mimetype,
-          imageHash,
-          source: SOURCE,
-        },
+        metadata,
       });
       seen.add(imageHash);
       added += 1;
@@ -165,6 +174,8 @@ export function createExtRouter(
 
       const dedupeKey = resolveDedupeKey(explicitKey, content);
       const hash = contentHash(content);
+      // 参数随图走:清洗后的 genParams 只写进本次挂上的资产,不再落条目。
+      const genParams = sanitizePromptParameters(meta.genParams);
 
       const recorded = dedupeRepo.getByKey(dedupeKey);
       const existingPrompt = recorded ? repo.getById(recorded.promptId) : null;
@@ -185,6 +196,7 @@ export function createExtRouter(
           files,
           assetRepo,
           uploadsDir,
+          genParams,
         );
         res.status(200).json({ status: 'deduped', prompt: existingPrompt, ...attached });
         return;
@@ -199,7 +211,6 @@ export function createExtRouter(
         category: typeof meta.category === 'string' ? meta.category : undefined,
         tags: Array.isArray(meta.tags) ? meta.tags : undefined,
         type: files.length > 0 ? 'multimodal' : 'text',
-        parameters: meta.genParams,
       });
       if (!parsed.ok || !parsed.value) {
         res.status(400).json({ error: parsed.error ?? 'invalid meta' });
@@ -216,7 +227,7 @@ export function createExtRouter(
         });
       }
 
-      const attached = attachImages(prompt.id, files, assetRepo, uploadsDir);
+      const attached = attachImages(prompt.id, files, assetRepo, uploadsDir, genParams);
       res.status(201).json({ status: 'created', prompt, ...attached });
     } finally {
       // Multer already wrote the uploads to disk; they are scratch copies.

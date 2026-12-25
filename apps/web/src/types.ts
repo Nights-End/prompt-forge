@@ -21,7 +21,6 @@ export interface FormState {
   tags: string;
   isFavorite: boolean;
   type: PromptType;
-  parameters: PromptParameters;
   variablePools: Record<string, string>;
   images: FormImage[];
   existingImages: FormExistingImage[];
@@ -35,7 +34,6 @@ export const EMPTY_FORM: FormState = {
   tags: '',
   isFavorite: false,
   type: 'multimodal',
-  parameters: {},
   variablePools: {},
   images: [],
   existingImages: [],
@@ -61,7 +59,6 @@ export function formToInput(form: FormState): PromptInput {
     variablePools: normalizeVariablePools(pools),
     isFavorite: form.isFavorite,
     type: form.type,
-    parameters: form.parameters,
   };
 }
 

@@ -205,7 +205,9 @@ test('partial update preserves unmodified metadata', async () => {
   expect(updated.data.isFavorite).toBe(true);
 });
 
-test('prompt generation parameters are persisted and validated', async () => {
+test('prompt generation parameters are ignored: the field is deprecated', async () => {
+  // 条目级 parameters 已废弃(参数只住图级 assets.metadata.genParams):
+  // 请求里带 parameters 不报错,但也不再持久化到条目上。
   const created = await json('POST', '/api/prompts', {
     title: 'Param Text',
     content: 'x',
@@ -213,17 +215,10 @@ test('prompt generation parameters are persisted and validated', async () => {
     parameters: { model: 'SDXL', steps: '30' },
   });
   expect(created.status).toBe(201);
-  expect(created.data.parameters).toEqual({ model: 'SDXL', steps: '30' });
+  expect(created.data.parameters).toBeUndefined();
 
   const fetched = await json('GET', `/api/prompts/${created.data.id}`);
-  expect(fetched.data.parameters).toEqual({ model: 'SDXL', steps: '30' });
-
-  const bad = await json('POST', '/api/prompts', {
-    title: 'Bad Param',
-    content: 'x',
-    parameters: 'nope',
-  });
-  expect(bad.status).toBe(400);
+  expect(fetched.data.parameters).toBeUndefined();
 });
 
 test('delete', async () => {

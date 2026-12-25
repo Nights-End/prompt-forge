@@ -1,4 +1,4 @@
-import type { Prompt, PromptInput, PromptParameters, PromptType } from '@prompt-forge/shared';
+import type { Prompt, PromptInput, PromptType } from '@prompt-forge/shared';
 import { extractVariables } from '@prompt-forge/shared';
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
@@ -15,18 +15,11 @@ interface PromptRow {
   variablePools: string;
   isFavorite: number;
   type: string;
-  parameters: string;
   createdAt: string;
   updatedAt: string;
 }
 
 function rowToPrompt(row: PromptRow): Prompt {
-  let parameters: PromptParameters = {};
-  try {
-    parameters = JSON.parse(row.parameters) as PromptParameters;
-  } catch {
-    // keep empty object on parse failure
-  }
   let variablePools: Record<string, string[]> = {};
   try {
     variablePools = JSON.parse(row.variablePools) as Record<string, string[]>;
@@ -44,7 +37,6 @@ function rowToPrompt(row: PromptRow): Prompt {
     variablePools,
     isFavorite: row.isFavorite === 1,
     type: row.type as PromptType,
-    parameters,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -60,7 +52,6 @@ function rowToRowValues(prompt: PromptInput): {
   variablePools: string;
   isFavorite: number;
   type: string;
-  parameters: string;
 } {
   return {
     title: prompt.title,
@@ -72,7 +63,6 @@ function rowToRowValues(prompt: PromptInput): {
     variablePools: JSON.stringify(prompt.variablePools ?? {}),
     isFavorite: prompt.isFavorite ? 1 : 0,
     type: prompt.type ?? 'multimodal',
-    parameters: JSON.stringify(prompt.parameters ?? {}),
   };
 }
 
@@ -158,9 +148,9 @@ export class PromptRepository {
     this.db
       .prepare(
        `INSERT INTO prompts
-            (id, title, content, description, category, tags, variables, variablePools, isFavorite, type, parameters, createdAt, updatedAt)
+            (id, title, content, description, category, tags, variables, variablePools, isFavorite, type, createdAt, updatedAt)
           VALUES
-            (@id, @title, @content, @description, @category, @tags, @variables, @variablePools, @isFavorite, @type, @parameters, @createdAt, @updatedAt)`,
+            (@id, @title, @content, @description, @category, @tags, @variables, @variablePools, @isFavorite, @type, @createdAt, @updatedAt)`,
       )
       .run(row);
     this.invalidateTagsCache();
@@ -180,7 +170,6 @@ export class PromptRepository {
       variablePools: input.variablePools ?? existing.variablePools,
       isFavorite: input.isFavorite ?? existing.isFavorite,
       type: input.type ?? existing.type,
-      parameters: input.parameters ?? existing.parameters,
     });
     const row: PromptRow = {
       id,
@@ -200,7 +189,6 @@ export class PromptRepository {
             variablePools = @variablePools,
             isFavorite = @isFavorite,
             type = @type,
-            parameters = @parameters,
             updatedAt = @updatedAt
           WHERE id = @id`,
       )

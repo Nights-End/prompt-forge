@@ -532,6 +532,7 @@ export function createGenRouter(
     }
 
     let targetId = prompt.id;
+    let remixOf: string | undefined;
     if (!same) {
       try {
         const created = repo.create({
@@ -539,9 +540,11 @@ export function createGenRouter(
           content,
           category: prompt.category,
           tags: prompt.tags,
-          parameters: { ...p, remixOf: prompt.id },
         });
         targetId = created.id;
+        // remixOf 落到生成图的 genParams(随 job.params 带下去),不再写
+        // 条目级——条目级 parameters 已废弃,参数宿主是图。
+        remixOf = prompt.id;
       } catch {
         res.status(500).json({ error: 'failed to create the regenerated prompt' });
         return;
@@ -560,7 +563,10 @@ export function createGenRouter(
       scheduler: p.scheduler as string | undefined,
       width: p.width as number | undefined,
       height: p.height as number | undefined,
-    };
+      // 溯源标记:完成时随 display 一起写进图级 genParams;ComfyUI 提交
+      // 只取已知键,未知键被忽略,不污染 workflow。
+      ...(remixOf ? { remixOf } : {}),
+    } as T2iParams;
     const job = jobRepo.create({
       promptId: targetId,
       sourceAssetId: '',

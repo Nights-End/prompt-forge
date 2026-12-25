@@ -30,7 +30,6 @@ function promptToForm(p: Prompt, assets: Asset[]): FormState {
     tags: p.tags.join(', '),
     isFavorite: p.isFavorite,
     type: p.type,
-    parameters: p.parameters ?? {},
     variablePools: poolStrings,
     images: [],
     existingImages: assets
@@ -245,9 +244,8 @@ function displayParamEntries(entries: [string, unknown][]): [string, string][] {
   return out;
 }
 
-/** 从条目 parameters 容错取重生成预填值(酒馆线平铺 / C站 source 嵌套两口径)。 */
-function regenDefaults(p: Prompt) {
-  const src = (p.parameters ?? {}) as Record<string, unknown>;
+/** 从首图 genParams 容错取重生成预填值(酒馆线平铺 / C站 source 嵌套两口径)。 */
+function regenDefaults(src: Record<string, unknown>) {
   const nested = (src.source && typeof src.source === 'object' ? src.source : {}) as Record<string, unknown>;
   const pick = (k: string): string => {
     const v = src[k] ?? nested[k];
@@ -271,16 +269,18 @@ function regenDefaults(p: Prompt) {
 
 function RegenerateModal({
   prompt,
+  genParams,
   busy,
   onClose,
   onSubmit,
 }: {
   prompt: Prompt;
+  genParams: Record<string, unknown>;
   busy: boolean;
   onClose: () => void;
   onSubmit: (content: string, params: Record<string, unknown>) => void;
 }) {
-  const d = regenDefaults(prompt);
+  const d = regenDefaults(genParams);
   const [content, setContent] = useState(prompt.content);
   const [models, setModels] = useState<string[] | null>(null);
   const [comfyDown, setComfyDown] = useState(false);
@@ -456,6 +456,11 @@ export default function DetailPage() {
   const [regenBusy, setRegenBusy] = useState(false);
   const [t2iJob, setT2iJob] = useState<GenJobView | null>(null);
 
+  // 生成参数的宿主是图(条目级 parameters 已废弃):详情页的参数展示
+  // 与重生成预填都用首图的 genParams 原文(保留平铺/嵌套两口径容错)。
+  const firstImage = assets.find((a) => a.kind === 'image');
+  const rawGenParams = (firstImage?.metadata?.genParams ?? {}) as Record<string, unknown>;
+
   const refreshAssets = useCallback(async () => {
     try {
       setAssets(await api.listAssets(id));
@@ -580,7 +585,6 @@ export default function DetailPage() {
     setSaveError('');
     try {
       const input = formToInput(form);
-      if (form.type !== 'text') delete input.parameters;
       await api.updatePrompt(id, input);
 
       const keptIds = new Set(form.existingImages.map((e) => e.id));
@@ -878,14 +882,14 @@ export default function DetailPage() {
         </div>
       )}
 
-      {prompt.parameters && Object.keys(prompt.parameters).length > 0 && (
+      {Object.keys(rawGenParams).length > 0 && (
         <section className={styles.paramSection}>
           <div className={styles.paramHead}>
             <h2 className={styles.sectionTitle}>生成参数</h2>
             <div className={styles.paramActions}>
               <button
                 onClick={async () => {
-                  const lines = Object.entries(prompt.parameters!)
+                  const lines = Object.entries(rawGenParams)
                     .filter(([, v]) => v)
                     .map(([k, v]) => `${k}: ${v}`);
                   if (lines.length > 0) await copyText(lines.join('\n'));
@@ -932,7 +936,7 @@ export default function DetailPage() {
           )}
           <div className={styles.paramGrid}>
             {displayParamEntries(
-              Object.entries(prompt.parameters).filter(([key]) => key !== 'remixOf'),
+              Object.entries(rawGenParams).filter(([key]) => key !== 'remixOf'),
             ).map(([key, value]) => (
               <div key={key} className={styles.paramItem}>
                 <span className={styles.paramKey}>{key}</span>
@@ -1083,6 +1087,7 @@ export default function DetailPage() {
       {regenOpen && prompt && (
         <RegenerateModal
           prompt={prompt}
+          genParams={rawGenParams}
           busy={regenBusy}
           onClose={() => setRegenOpen(false)}
           onSubmit={handleRegenerate}

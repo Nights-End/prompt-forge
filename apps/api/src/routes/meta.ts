@@ -7,6 +7,7 @@ import AdmZip from 'adm-zip';
 import type { PromptRepository } from '../db/prompts.js';
 import type { AssetRepository } from '../db/assets.js';
 import type { Asset, AssetKind, Prompt } from '@prompt-forge/shared';
+import { sanitizePromptParameters } from '@prompt-forge/shared';
 import { parsePromptInput } from '../validation.js';
 import { storagePathToFs } from '../uploads.js';
 
@@ -149,6 +150,7 @@ export function createImportRouter(
         imported++;
         createdPromptIds.push(created.id);
 
+        let firstImageId: string | null = null;
         for (const asset of manifestAssets) {
           if (asset.promptId !== p.id) continue;
           if (!SAFE_STORAGE_PATH.test(asset.storagePath)) {
@@ -187,7 +189,24 @@ export function createImportRouter(
                 ? asset.sortOrder
                 : 0,
           });
+          if (kind === 'image' && firstImageId === null) firstImageId = newAssetId;
           assets++;
+        }
+
+        // v14 之前的导出把生成参数放在条目上;导入时搬到首张图,与 v14
+        // 迁移同语义。图已带 genParams 或条目无图时丢弃(无图条目的参数
+        // 描述的是那次未落图的生成,与"参数宿主是图"的设计一致)。
+        const legacyParams = (p as { parameters?: unknown }).parameters;
+        if (
+          legacyParams &&
+          typeof legacyParams === 'object' &&
+          !Array.isArray(legacyParams) &&
+          firstImageId !== null
+        ) {
+          const sanitized = sanitizePromptParameters(legacyParams);
+          if (Object.keys(sanitized).length > 0) {
+            assetRepo.updateMetadata(firstImageId, { genParams: sanitized });
+          }
         }
       }
     } catch (e) {

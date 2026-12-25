@@ -47,7 +47,7 @@ afterAll(async () => {
 
 interface IngestResponse {
   status?: string;
-  prompt?: { id: string; type: string; parameters: Record<string, string> };
+  prompt?: { id: string; type: string };
   assetsAdded?: number;
   assetsSkipped?: number;
   error?: string;
@@ -190,13 +190,20 @@ test('an image-less ingest still lands the prompt, typed as text', async () => {
   expect(data.assetsAdded).toBe(0);
 });
 
-test('genParams are stored as prompt parameters', async () => {
-  const { data } = await ingest({
-    dedupeKey: 'chat-1|16|1',
-    content: 'with params',
-    genParams: { model: 'Krea2', steps: '28', seed: '123456' },
-  });
-  expect(data.prompt?.parameters).toEqual({
+test('genParams are stored on the attached image, not the prompt', async () => {
+  const { data } = await ingest(
+    {
+      dedupeKey: 'chat-1|16|1',
+      content: 'with params',
+      genParams: { model: 'Krea2', steps: '28', seed: '123456' },
+    },
+    [{ bytes: PNG_A, name: 'a.png' }],
+  );
+  expect(data.assetsAdded).toBe(1);
+  expect(data.prompt?.type).toBe('multimodal');
+  const assets = await assetsOf(data.prompt!.id);
+  const gp = (assets[0]?.metadata?.genParams ?? {}) as Record<string, unknown>;
+  expect(gp).toEqual({
     model: 'Krea2',
     steps: '28',
     seed: '123456',

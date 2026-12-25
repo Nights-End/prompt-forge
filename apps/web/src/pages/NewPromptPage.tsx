@@ -36,7 +36,6 @@ export default function NewPromptPage() {
   async function handleSubmit(form: FormState) {
     try {
       const input = formToInput(form);
-      if (form.type !== 'text') delete input.parameters;
       const prompt = await api.createPrompt(input);
       if (form.images.length > 0) {
         const uploaded = await api.uploadAssets(

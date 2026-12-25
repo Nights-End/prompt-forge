@@ -24,7 +24,6 @@ export interface Prompt {
   variablePools: Record<string, string[]>;
   isFavorite: boolean;
   type: PromptType;
-  parameters: PromptParameters;
   createdAt: string;
   updatedAt: string;
 }
@@ -38,7 +37,6 @@ export interface PromptInput {
   variablePools?: Record<string, string[]>;
   isFavorite?: boolean;
   type?: PromptType;
-  parameters?: PromptParameters;
 }
 
 export interface Asset {

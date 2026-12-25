@@ -149,6 +149,16 @@ const MIGRATIONS: string[] = [
   // was removed; nothing has read or written this column since, so keeping it
   // would only make schema dumps misleading.
   `ALTER TABLE prompts DROP COLUMN isDefault;`,
+  // v14: no schema change; finish the genParams move begun in v8 — this time
+  // covering multi-image prompts (params go to the first image, the one the
+  // entry was created with) and zero-image prompts (params are archived to
+  // data/parameters-archive-v14.json, the entry survives as a pure prompt).
+  // (data migration runs in migrateGenParamsFinal after schema migration)
+  '-- v14: data-only migration (finish genParams to assets + archive)',
+  // v15: drop the deprecated `parameters` column. Generation parameters live
+  // exclusively on assets (metadata.genParams) since v14; the ext ingest
+  // surface now writes them per-image, so the prompt-level copy is dead.
+  `ALTER TABLE prompts DROP COLUMN parameters;`,
 ];
 
 function migrate(db: Database.Database): void {
@@ -159,6 +169,8 @@ function migrate(db: Database.Database): void {
       // v8 is data-only: run the genParams migration exactly once, inside the
       // versioned transaction, so it cannot re-scan on every startup.
       if (v === 7) migrateGenParamsToAssets(db);
+      // v14 likewise: one-shot sweep of everything v8 left behind.
+      if (v === 13) migrateGenParamsFinal(db);
       db.pragma(`user_version = ${v + 1}`);
     })();
   }
@@ -212,6 +224,75 @@ export function migrateGenParamsToAssets(db: Database.Database): void {
       clearPrompt.run(row.id);
     }
   })();
+}
+
+// v14 sweep: finish what v8 started. For every prompt still carrying
+// parameters: with images, the params move onto the first image (the one the
+// entry was created with; an image that already has genParams is never
+// overwritten); with zero images, the params are archived to
+// data/parameters-archive-v14.json and the entry survives as a pure prompt.
+// v15 then drops the column. Prompts whose parameters are already '{}' are
+// not touched.
+export function migrateGenParamsFinal(db: Database.Database): void {
+  const rows = db
+    .prepare(
+      `SELECT id, title, parameters FROM prompts
+       WHERE parameters IS NOT NULL AND parameters != '{}'`,
+    )
+    .all() as { id: string; title: string; parameters: string }[];
+  if (rows.length === 0) return;
+
+  const getImages = db.prepare(
+    `SELECT id, metadata FROM assets
+     WHERE promptId = ? AND kind = 'image'
+     ORDER BY sortOrder ASC, createdAt ASC`,
+  );
+  const updateAsset = db.prepare('UPDATE assets SET metadata = ? WHERE id = ?');
+
+  const archivedAt = new Date().toISOString();
+  const archived: { promptId: string; title: string; parameters: unknown; reason?: string; archivedAt: string }[] = [];
+
+  db.transaction(() => {
+    for (const row of rows) {
+      let parameters: unknown;
+      try {
+        parameters = JSON.parse(row.parameters) as unknown;
+      } catch {
+        continue;
+      }
+      if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) {
+        continue;
+      }
+      const images = getImages.all(row.id) as { id: string; metadata: string }[];
+      if (images.length === 0) {
+        archived.push({ promptId: row.id, title: row.title, parameters, archivedAt });
+        continue;
+      }
+      let metadata: Record<string, unknown>;
+      try {
+        metadata = JSON.parse(images[0].metadata) as Record<string, unknown>;
+      } catch {
+        metadata = {};
+      }
+      if (metadata.genParams !== undefined) {
+        archived.push({
+          promptId: row.id,
+          title: row.title,
+          parameters,
+          reason: 'first image already carries genParams',
+          archivedAt,
+        });
+        continue;
+      }
+      metadata.genParams = parameters;
+      updateAsset.run(JSON.stringify(metadata), images[0].id);
+    }
+  })();
+
+  if (archived.length > 0) {
+    const dest = path.join(resolveDataDir(), 'parameters-archive-v14.json');
+    fs.writeFileSync(dest, JSON.stringify(archived, null, 2));
+  }
 }
 
 export function createDb(): Database.Database {

@@ -362,13 +362,6 @@ export default function PromptForm({ initial, submitLabel, onSubmit, onCancel }:
         </div>
       )}
 
-      {form.type === 'text' && (
-        <ParamEditor
-          value={form.parameters}
-          onChange={(params) => set('parameters', params)}
-        />
-      )}
-
       <div className={styles.row}>
         <label className={styles.field}>
           <span>分类</span>

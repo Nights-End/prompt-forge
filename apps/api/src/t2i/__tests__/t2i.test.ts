@@ -233,7 +233,7 @@ test('t2i 全链路:提交 → 轮询 → png 回收入库为 image 资产,挂�
   expect((await fileRes.arrayBuffer()).byteLength).toBe(pngBytes.length);
 }, 20_000);
 
-test('改正文 → 新建条目,parameters 记 remixOf,原条目不动', async () => {
+test('改正文 → 新建条目,图级 genParams 记 remixOf,原条目不动', async () => {
   const original = await seedPrompt('Original body for remix test.');
   const start = await json<JobView>('POST', `/api/gen/prompts/${original}/regenerate`, {
     content: 'Edited body for remix test.',
@@ -243,12 +243,11 @@ test('改正文 → 新建条目,parameters 记 remixOf,原条目不动', async 
   const newId = start.data.promptId;
   expect(newId).not.toBe(original);
 
-  const newPrompt = await json<{ content: string; parameters: Record<string, unknown>; title: string }>(
+  const newPrompt = await json<{ content: string; title: string }>(
     'GET',
     `/api/prompts/${newId}`,
   );
   expect(newPrompt.data.content).toBe('Edited body for remix test.');
-  expect(newPrompt.data.parameters?.remixOf).toBe(original);
   expect(newPrompt.data.title).toContain('重生成');
 
   const oldPrompt = await json<{ content: string }>('GET', `/api/prompts/${original}`);
@@ -268,11 +267,14 @@ test('改正文 → 新建条目,parameters 记 remixOf,原条目不动', async 
     return job.data.status === 'success' ? job.data : null;
   });
   expect(done).not.toBeNull();
-  const assets = await json<{ id: string; promptId: string }[]>(
+  const assets = await json<{ id: string; promptId: string; metadata?: Record<string, unknown> }[]>(
     'GET',
     `/api/prompts/${newId}/assets`,
   );
   expect(assets.data.some((a) => a.id === done?.outputAssetId)).toBe(true);
+  // remixOf 随 job.params 落到生成图的 genParams(条目级 parameters 已废弃)
+  const remixImg = assets.data.find((a) => a.id === done?.outputAssetId);
+  expect((remixImg?.metadata?.genParams as Record<string, unknown> | undefined)?.remixOf).toBe(original);
 }, 20_000);
 
 test('模型列表:/models 返回 object_info 枚举', async () => {
