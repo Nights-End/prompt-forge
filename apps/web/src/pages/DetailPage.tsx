@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { copyText } from '../utils/clipboard';
@@ -13,8 +13,9 @@ import {
   renderTemplate,
 } from '@prompt-forge/shared';
 import PromptForm from '../components/PromptForm';
-import { SparklesIcon } from '../components/icons';
+import { SparklesIcon, ChevronLeftIcon, ChevronRightIcon } from '../components/icons';
 import { FormState, formToInput } from '../types';
+import { loadDetailNav, removeFromDetailNav } from '../utils/navSeq';
 import styles from './DetailPage.module.css';
 
 function promptToForm(p: Prompt, assets: Asset[]): FormState {
@@ -445,6 +446,11 @@ export default function DetailPage() {
   } | null>(null);
   const [templatizeError, setTemplatizeError] = useState('');
 
+  // 「上一条/下一条」翻页序列:进详情前的列表顺序(只存 id)。
+  // 直接开 URL(无序列)时拉默认列表第一页定位,定位不到就不显示翻页。
+  const [navIds, setNavIds] = useState<string[] | null>(() => loadDetailNav());
+  const navLookupDone = useRef(false);
+
   useEscape(() => setTemplateDraft(null));
 
   // i2v:assetId → job 视图;轮询未完结任务,成功后刷新资产列表
@@ -544,6 +550,43 @@ export default function DetailPage() {
     load();
   }, [load]);
 
+  // 直接开 URL 进入(无翻页序列):拉默认列表第一页,当前 id 在其中
+  // 就能翻页;不在(比如很老的条目)则不显示翻页按钮。
+  useEffect(() => {
+    if (navIds !== null || navLookupDone.current) return;
+    navLookupDone.current = true;
+    api
+      .listPrompts({ limit: 50 })
+      .then((list) => {
+        const ids = list.map((p) => p.id);
+        if (ids.includes(id)) setNavIds(ids);
+      })
+      .catch(() => {
+        // best-effort:失败则没有翻页,不影响其他功能
+      });
+  }, [id, navIds]);
+
+  const navIdx = navIds ? navIds.indexOf(id) : -1;
+  const prevId = navIdx > 0 ? navIds![navIdx - 1] : null;
+  const nextId =
+    navIds && navIdx >= 0 && navIdx < navIds.length - 1
+      ? navIds[navIdx + 1]
+      : null;
+
+  // 键盘 ←/→ 翻条目;表单/弹窗打开或焦点在输入控件时不抢键盘
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (editing || regenOpen || templateDraft) return;
+      const el = document.activeElement;
+      const tag = el ? el.tagName.toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === 'ArrowLeft' && prevId) navigate(`/prompts/${prevId}`);
+      else if (e.key === 'ArrowRight' && nextId) navigate(`/prompts/${nextId}`);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [prevId, nextId, editing, regenOpen, templateDraft, navigate]);
+
   // 刷新后恢复本条目的 t2i 任务状态(失败/进行中都要能接上,重试按钮不丢)
   useEffect(() => {
     if (!id) return;
@@ -633,6 +676,14 @@ export default function DetailPage() {
     setSaveError('');
     try {
       await api.deletePrompt(id);
+      // 删除后不回列表:从翻页序列移除本条,直接跳下一条
+      // (原是末条则跳上一条,序列删光才回列表)。
+      const remaining = removeFromDetailNav(id);
+      if (remaining && remaining.length > 0 && navIdx >= 0) {
+        const target = remaining[Math.min(navIdx, remaining.length - 1)];
+        navigate(`/prompts/${target}`);
+        return;
+      }
       navigate('/');
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : '删除失败');
@@ -795,9 +846,35 @@ export default function DetailPage() {
 
   return (
     <div className={styles.page}>
-      <button className={styles.back} onClick={() => navigate('/')}>
-        ← Back
-      </button>
+      <div className={styles.backRow}>
+        <button className={styles.back} onClick={() => navigate('/')}>
+          ← Back
+        </button>
+        {navIds && navIdx >= 0 && (
+          <div className={styles.navSeg}>
+            <button
+              className={styles.navBtn}
+              disabled={!prevId}
+              onClick={() => prevId && navigate(`/prompts/${prevId}`)}
+              aria-label="上一条"
+              title="上一条(←)"
+            >
+              <ChevronLeftIcon size={14} />
+              上一条
+            </button>
+            <button
+              className={styles.navBtn}
+              disabled={!nextId}
+              onClick={() => nextId && navigate(`/prompts/${nextId}`)}
+              aria-label="下一条"
+              title="下一条(→)"
+            >
+              下一条
+              <ChevronRightIcon size={14} />
+            </button>
+          </div>
+        )}
+      </div>
 
       {saveError && <div className={styles.error}>{saveError}</div>}
 

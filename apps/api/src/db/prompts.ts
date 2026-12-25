@@ -72,6 +72,7 @@ export interface ListOptions {
   tag?: string;
   favorite?: boolean;
   type?: PromptType;
+  hasVideo?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -116,6 +117,11 @@ export class PromptRepository {
     if (opts.type) {
       clauses.push('type = ?');
       params.push(opts.type);
+    }
+    if (opts.hasVideo) {
+      clauses.push(
+        "EXISTS (SELECT 1 FROM assets WHERE assets.promptId = prompts.id AND assets.kind = 'video')",
+      );
     }
 
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Routes, Route, NavLink } from 'react-router-dom';
+import { Routes, Route, NavLink, useLocation } from 'react-router-dom';
 import ListPage from './pages/ListPage';
 import DetailPage from './pages/DetailPage';
 import NewPromptPage from './pages/NewPromptPage';
@@ -20,11 +20,17 @@ function initialTheme(): Theme {
 
 export default function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
+  const location = useLocation();
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('pf-theme', theme);
   }, [theme]);
+
+  // 列表/工作台是网格型页面,容器放宽到 1720px 换取列数;
+  // 详情/编辑/设置保持 1100 阅读宽度。
+  const wide =
+    location.pathname === '/' || location.pathname.startsWith('/workshop');
 
   return (
     <div className={styles.app}>
@@ -53,7 +59,7 @@ export default function App() {
           </button>
         </nav>
       </header>
-      <main className={styles.main}>
+      <main className={wide ? styles.mainWide : styles.main}>
         <Routes>
           <Route path="/" element={<ListPage />} />
           <Route path="/new" element={<NewPromptPage />} />

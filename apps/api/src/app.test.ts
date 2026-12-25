@@ -539,6 +539,42 @@ test('搜索把 % 和 _ 当字面量', async () => {
   ).toBe(true);
 });
 
+test('hasVideo 只筛含 video 资产的条目', async () => {
+  // category=vid 隔离,不受其他用例的数据影响。
+  const a = await json<{ id: string }>('POST', '/api/prompts', {
+    title: 'HasVideo', content: 'with clip', category: 'vid',
+  });
+  const b = await json<{ id: string }>('POST', '/api/prompts', {
+    title: 'ImageOnly', content: 'image only', category: 'vid',
+  });
+  const c = await json<{ id: string }>('POST', '/api/prompts', {
+    title: 'TextOnly', content: 'text only', category: 'vid',
+  });
+  expect([a.status, b.status, c.status]).toEqual([201, 201, 201]);
+
+  // 直接写库造 video 资产:上传路线的 kindFromMime 把 mp4 归 file,
+  // 库里 kind='video' 只来自 i2v 生成线,过滤器以它为准。
+  const raw = db as unknown as {
+    prepare: (sql: string) => { run: (...args: unknown[]) => void };
+  };
+  const now = new Date().toISOString();
+  const insertAsset = raw.prepare(
+    `INSERT INTO assets (id, promptId, kind, fileName, storagePath, metadata, createdAt)
+     VALUES (?, ?, ?, ?, ?, '{}', ?)`,
+  );
+  insertAsset.run('vid-asset-1', a.data.id, 'video', 'clip.mp4', 'x/clip.mp4', now);
+  insertAsset.run('img-asset-1', b.data.id, 'image', 'img.png', 'x/img.png', now);
+
+  const only = await json<{ id: string }[]>(
+    'GET',
+    '/api/prompts?category=vid&hasVideo=true',
+  );
+  expect(only.data.map((p) => p.id)).toEqual([a.data.id]);
+
+  const all = await json<{ id: string }[]>('GET', '/api/prompts?category=vid');
+  expect(all.data.length).toBe(3);
+});
+
 test('坏 JSON 返回 400,不泄露内部错误', async () => {
   const res = await fetch(`${base}/api/prompts`, {
     method: 'POST',

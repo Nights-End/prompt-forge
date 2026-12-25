@@ -121,6 +121,8 @@ export interface ListPromptQuery {
   tag?: string;
   favorite?: boolean;
   type?: PromptType;
+  /** 只看至少含一个 video 资产的条目 */
+  hasVideo?: boolean;
   limit?: number;
   offset?: number;
 }

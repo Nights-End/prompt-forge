@@ -102,6 +102,15 @@
   padding: 24px 24px 60px;
 }
 
+/* 列表/工作台:网格型页面放宽容器,列数随宽度自动涨。 */
+.mainWide {
+  flex: 1;
+  width: 100%;
+  max-width: 1720px;
+  margin: 0 auto;
+  padding: 24px 24px 60px;
+}
+
 @media (max-width: 560px) {
   .header {
     padding: 0 14px;

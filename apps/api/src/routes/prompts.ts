@@ -78,6 +78,7 @@ export function createPromptsRouter(
       tag: typeof req.query.tag === 'string' ? req.query.tag : undefined,
       favorite,
       type,
+      hasVideo: req.query.hasVideo === 'true' ? true : undefined,
       limit: parsePositiveInt(req.query.limit, 50),
       offset: parsePositiveInt(req.query.offset, 0),
     });
