@@ -819,7 +819,7 @@ export default function ListPage() {
           </div>
           <div className={styles.lbMain}>
             <button
-              className={styles.lbNav}
+              className={`${styles.lbNav} ${styles.lbPrev}`}
               aria-label="上一张"
               disabled={photoIdx <= 0}
               onClick={(e) => {
@@ -836,7 +836,7 @@ export default function ListPage() {
               onClick={(e) => e.stopPropagation()}
             />
             <button
-              className={styles.lbNav}
+              className={`${styles.lbNav} ${styles.lbNext}`}
               aria-label="下一张"
               disabled={photoIdx >= photoList.length - 1}
               onClick={(e) => {

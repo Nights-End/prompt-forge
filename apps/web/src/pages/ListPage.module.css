@@ -445,9 +445,19 @@
   background: var(--accent);
 }
 
+.lbPrev {
+  left: 14px;
+}
+
+.lbNext {
+  right: 14px;
+}
+
 .lbNav:disabled {
   opacity: 0.25;
   cursor: default;
+  /* 全局 button:disabled 的 transform:none 会抹掉居中位移,显式补回 */
+  transform: translateY(-50%);
 }
 
 .lightboxClose {
