@@ -303,19 +303,22 @@
 }
 
 .assets {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  /* 定高、宽自适应:按原图比例完整显示,不再用 auto-fill 网格把图卡拉成等宽方框
+     再用 object-fit:cover 裁掉上下(9:16 竖图曾被裁成 166x160,头脚都没了)。 */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 10px;
   margin-bottom: 18px;
 }
 
 .assetCard {
   position: relative;
+  flex: 0 0 auto;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
-  min-height: 120px;
   /* 纵向堆叠:图 → i2v 按钮行 → 参数区。原来是 row(设计上卡内只有一张图),
      加了 i2v 按钮后横向排会把按钮挤进图里。 */
   display: flex;
@@ -331,9 +334,10 @@
 }
 
 .assetImg {
-  width: 100%;
-  height: 160px;
-  object-fit: cover;
+  height: 220px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
   display: block;
   transition: transform 0.2s ease;
 }
@@ -740,6 +744,9 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex: 0 0 auto;
+  /* 与图片卡同高:124 宽的 9:16 播放器算出来 ≈220 高 */
+  width: 124px;
 }
 
 .videoPlayer {
@@ -758,6 +765,7 @@
 }
 
 .videoName {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
